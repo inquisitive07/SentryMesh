@@ -1,6 +1,7 @@
 """Run a scenario: python -m sim.run --scenario <name> [--speed 2] [--no-mqtt] [--seed 1]
 
-Writes simulation/runs/<timestamp>_<scenario>/ with events.csv, ticks.csv, alerts.csv (+ scenario/config copies).
+Writes simulation/runs/<timestamp>_<scenario>_s<seed>/ with events.csv, ticks.csv, alerts.csv, messages.csv
+(every MQTT message the nodes published, for correlator replay) + scenario/config copies.
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ TICK_COLS = ["t", "timestamp", "node_id", "online", "nearest_event_id", "nearest
              "confidence", "alert"]
 ALERT_COLS = ["t", "timestamp", "node_id", "class", "confidence", "verified", "source_event_id", "source_type",
               "source_distance_m", "published", "payload"]
+MESSAGE_COLS = ["t", "timestamp", "topic", "payload"]
 
 
 def load_yaml(path: Path) -> dict:
@@ -73,8 +75,12 @@ def main(argv=None):
 
     sim = Simulation(cfg, scenario, seed=a.seed, publisher=pub)
     start_utc = datetime.now(timezone.utc)
-    run_dir = RUNS_DIR / f"{start_utc.strftime('%Y%m%d_%H%M%S')}_{name}"
-    run_dir.mkdir(parents=True, exist_ok=True)
+    base = RUNS_DIR / f"{start_utc.strftime('%Y%m%d_%H%M%S')}_{name}_s{a.seed}"
+    run_dir, k = base, 1
+    while run_dir.exists():  # back-to-back runs in the same second must not overwrite each other
+        k += 1
+        run_dir = base.with_name(f"{base.name}_{k}")
+    run_dir.mkdir(parents=True)
     shutil.copy(spath, run_dir / "scenario.yaml")
     with open(run_dir / "config_used.yaml", "w", encoding="utf-8") as f:
         yaml.safe_dump(sim.cfg, f, sort_keys=False)
@@ -88,9 +94,9 @@ def main(argv=None):
     print(f"Duration {sim.duration:.0f} s, seed {a.seed}, "
           f"{'MQTT ' + str(pub.host) + ':' + str(pub.port) + f' at x{a.speed:g}' if pub.enabled else 'no MQTT'}")
 
-    files = {k: open(run_dir / f"{k}.csv", "w", newline="", encoding="utf-8") for k in ("events", "ticks", "alerts")}
+    files = {k: open(run_dir / f"{k}.csv", "w", newline="", encoding="utf-8") for k in ("events", "ticks", "alerts", "messages")}
     writers = {k: csv.DictWriter(files[k], fieldnames=cols) for k, cols in
-               (("events", EVENT_COLS), ("ticks", TICK_COLS), ("alerts", ALERT_COLS))}
+               (("events", EVENT_COLS), ("ticks", TICK_COLS), ("alerts", ALERT_COLS), ("messages", MESSAGE_COLS))}
     for w in writers.values():
         w.writeheader()
 
@@ -107,6 +113,7 @@ def main(argv=None):
             writers["events"].writerows(res.events)
             writers["ticks"].writerows(res.ticks)
             writers["alerts"].writerows(res.alerts)
+            writers["messages"].writerows(res.messages)
             for n in sim.nodes:
                 if not n.online and n.node_id not in killed:
                     killed.add(n.node_id)

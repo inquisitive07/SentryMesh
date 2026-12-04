@@ -32,6 +32,40 @@ class StepResult:
     ticks: list[dict] = field(default_factory=list)
     alerts: list[dict] = field(default_factory=list)
     events: list[dict] = field(default_factory=list)
+    messages: list[dict] = field(default_factory=list)   # everything nodes published this step
+
+
+class RecordingPublisher:
+    """Wraps the real/null publisher and keeps a copy of every published message (-> messages.csv),
+    so the correlator can replay exactly what it would have received over MQTT."""
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.buffer: list[tuple[str, str]] = []
+
+    @property
+    def enabled(self):
+        return self.inner.enabled
+
+    def __getattr__(self, name):  # host, port, ...
+        return getattr(self.inner, name)
+
+    def connect(self, node_id, status_topic):
+        self.inner.connect(node_id, status_topic)
+
+    def publish(self, node_id, topic, payload, retain=False):
+        self.buffer.append((topic, payload))
+        self.inner.publish(node_id, topic, payload, retain=retain)
+
+    def disconnect(self, node_id):
+        self.inner.disconnect(node_id)
+
+    def close(self):
+        self.inner.close()
+
+    def drain(self) -> list[tuple[str, str]]:
+        out, self.buffer = self.buffer, []
+        return out
 
 
 class Simulation:
@@ -43,8 +77,10 @@ class Simulation:
         self.events: list[Event] = [event_from_dict(d, self.world, i) for i, d in enumerate(scenario.get("events", []))]
         self.signal = SignalModel(self.cfg, self.world, self.rng)
         self.classifier = Classifier(self.cfg, self.rng)
-        self.pub = publisher or NullPublisher()
-        self.nodes = [SimNode(site.node_id, self.cfg, self.classifier, self.pub) for site in self.world.nodes]
+        self.pub = RecordingPublisher(publisher or NullPublisher())
+        floor_db = 20 * np.log10(self.signal.floor.max(axis=1))
+        self.nodes = [SimNode(site.node_id, self.cfg, self.classifier, self.pub, floor_db[i])
+                      for i, site in enumerate(self.world.nodes)]
         self.dt = float(self.cfg["node"]["tick_s"])
         self.duration = float(scenario["duration"])
         self.cameras = self.cfg["cctv"]["cameras"]
@@ -131,6 +167,7 @@ class Simulation:
                     "source_distance_m": "" if np.isnan(sig.dominant_distance) else round(sig.dominant_distance, 2),
                     "published": int(self.pub.enabled), "payload": _json(out.alert),
                 })
+        res.messages = [{"t": t, "timestamp": ts, "topic": tp, "payload": p} for tp, p in self.pub.drain()]
         self.t = round(t + self.dt, 6)
         return res
 

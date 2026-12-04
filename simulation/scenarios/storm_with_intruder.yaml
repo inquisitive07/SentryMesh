@@ -1,0 +1,22 @@
+name: storm_with_intruder
+description: >
+  Same storm as storm_wind_rain (gusty wind all run, heavy rain 30-150 s), and during the rain someone
+  climbs/cuts the east fence at s = 150 m (10 m from sim_05) for 30 s. The weather must not hide the intruder:
+  the climb is a clear local peak above the storm-raised nodes.
+duration: 180
+events:
+  - id: wind
+    type: wind
+    start: 0
+    duration: 180
+    strength: 1.0
+  - id: rain
+    type: rain
+    start: 30
+    duration: 120
+    strength: 1.0
+  - id: climb
+    type: climbing_cutting
+    start: 80
+    duration: 30
+    fence_s: 150

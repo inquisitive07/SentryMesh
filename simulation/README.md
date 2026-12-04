@@ -1,4 +1,4 @@
-# SentryMesh simulation (Phase 1: engine)
+# SentryMesh simulation (Phase 1: engine, Phase 2: correlation engine)
 
 Scenario-driven simulator of a fenced perimeter with 8 sensor nodes (`sim_02`..`sim_09`). Each node publishes
 real MQTT alerts/heartbeats/status in the backend's exact formats, so the nodes show up on the existing dashboard.
@@ -34,6 +34,7 @@ At the end of a run every node publishes `offline`.
 | `cctv_down_then_intruder` | climb at gate seen, all CCTV down at 30 s, climb again | verified true, then false |
 | `node_failure_during_intrusion` | walker s = 100 -> 270 m, sim_06 dies at 40 s | sim_06 offline, gap in alerts |
 | `quiet_baseline` | nothing | no alerts |
+| `storm_with_intruder` | storm as above + climb at s = 150 m during the rain | intruder still confirmed |
 
 Run any: `python -m sim.run --scenario <name> [--speed 2] [--no-mqtt] [--seed 1]`.
 A scenario can also set `node_failures`, `cctv_outages` and `config_overrides` (deep-merged into config.yaml).
@@ -47,9 +48,40 @@ A scenario can also set `node_failures`, `cctv_outages` and `config_overrides` (
   Alert gate = real node's: same non-noise class on 2 consecutive ticks, confidence >= 0.5, 3 s cooldown per class.
   `verified` = an online camera's zone contains the true source.
 
-## Run logs: `runs/<timestamp>_<scenario>/`
+## Run logs: `runs/<timestamp>_<scenario>_s<seed>/`
 - `events.csv`: per tick per active event: id, type, strength, x, y, fence position `fence_s`, distance to fence.
 - `ticks.csv`: per node per tick: online, nearest event + distance, dominant source, classifier input,
   SNR per channel, detected, predicted class, confidence, alert.
 - `alerts.csv`: every alert, with true source/type/distance, whether it was published, and the exact JSON.
+- `messages.csv`: every MQTT message the nodes published (status, heartbeat, alert, telemetry): correlator replay input.
 - `scenario.yaml`, `config_used.yaml`, `meta.json` (seed, speed, start time) for reproducibility.
+- After replay/score: `incidents.csv`, `score.json` (`*_alerts_only.*` for the alerts-only mode).
+
+Telemetry (`telemetry.enabled` in config): every tick each sim node publishes `sentrymesh/<id>/telemetry`
+`{"node_id","timestamp","vib_level","aud_level","noise_floor","top_class","top_conf"}` (dB re nominal floor).
+The backend ignores it.
+
+## Correlation engine (`correlator/`)
+Turns node alerts (+ telemetry) from all nodes, including the real `node_01` (position in `world.real_nodes`),
+into system-level incidents, published on `sentrymesh/system/incident`. Parameters: `correlator:` in config.yaml.
+
+| step | rule |
+|---|---|
+| incident | an alert opens one; class evidence within 2 spacings and 5 s joins it; closes 5 s after its last class evidence |
+| localisation | weighted mean of node positions over the last 2 s: power over floor (telemetry) or confidence (alerts only) |
+| tracking | new incident joins a track if `distance - spacing/2 <= vmax(class) x dt` (walk 3, vehicle 15 m/s), within 30 s |
+| class | confidence-weighted vote over the whole track (telemetry ticks weigh 0.5) |
+| confirmation | >= 2 neighbouring nodes in incident or track, or one node with >= 2 alerts at conf >= 0.75; else CSV only |
+| weather | >= 50 % of online nodes raised, spread >= 3 spacings, similar levels -> ENVIRONMENTAL; evidence in it is suppressed unless a local peak (>= 6 dB over the others' median, >= 3 dB over neighbours) |
+| CCTV | verified if any contributing alert is verified, else "unverified (sensors only)" |
+| node failure | track heading into an offline node's stretch is predicted (s + v dt) up to 60 s, flag `coverage_gap:<node>` |
+
+`confirmed` in the output means "raise the alarm": neighbour-confirmed and not weather-suppressed. Incidents that
+would be confirmed but are weather-suppressed are published with `suppressed_reason`; unconfirmed ones only go to CSV.
+
+```
+python -m correlator.run                       (live, alongside the sim and node_01's bridge; sim at --speed 1)
+python -m correlator.replay runs\<run>        (offline, deterministic -> runs\<run>\incidents.csv)
+python -m correlator.score runs\<run> [runs\*storm_wind_rain*]   (truth comparison; replays if needed)
+```
+Options: `--alerts-only` (ignore telemetry), `--config` (correlator parameters; replay uses the run's node layout).

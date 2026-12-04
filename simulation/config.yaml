@@ -13,6 +13,10 @@ world:
     spacing_m: null     # if set, place a node every spacing_m metres instead of using count
     offset_m: 20.0      # arc-length of the first node from perimeter point 0
     first_id: 2         # ids sim_02, sim_03, ...
+  # Real (hardware) nodes: not simulated, but the correlator needs their fence position.
+  # node_01 sits between sim_02 (s = 20) and sim_03 (s = 60). Change s to where the box is mounted.
+  real_nodes:
+    - {id: node_01, s: 40.0}
 
 mqtt:
   host: 127.0.0.1     # not "localhost": on Windows that tries IPv6 first and costs ~2 s per connect
@@ -51,6 +55,12 @@ signal:
     gust_std: 0.35         # CAL: relative std of the shared gust process
     node_variation_std: 0.25   # CAL: relative per-node, per-tick variation
 
+telemetry:
+  # Sim nodes publish sentrymesh/<id>/telemetry every tick:
+  # {"node_id","timestamp","vib_level","aud_level","noise_floor","top_class","top_conf"}
+  # levels/floor in dB re nominal floor. The backend ignores this topic. Set false for "alerts only" runs.
+  enabled: true
+
 classifier:
   classes: [normal_noise, walk_run, vehicle, digging, climbing_cutting]
   # What the classifier "hears" for each true source type.
@@ -87,3 +97,54 @@ cctv:
   cameras:
     - {id: cam_gate, center: [50, 0], radius_m: 15.0}
     - {id: cam_ne,   center: [100, 60], radius_m: 15.0}
+
+correlator:
+  # Cross-node correlation (simulation/correlator/). These are DESIGN parameters of the correlator (not physical
+  # constants); they may be tuned on simulated runs, and every change is recorded in PROGRESS.md.
+  # Signal-dependent ones are also marked CAL (re-check against field recordings in Phase 5).
+  use_telemetry: true        # false = use alerts only (for the "alerts only vs alerts + telemetry" comparison)
+  node_spacing_m: null       # nominal node spacing; null = perimeter length / number of sim nodes (40 m)
+  incident:
+    group_spacings: 2.0      # evidence joins an incident if its node is within this many spacings of the incident
+    window_s: 5.0            # ... and within this many seconds of the incident's last evidence; also the close timeout
+    loc_window_s: 2.0        # localisation uses the evidence of the last loc_window_s
+    telemetry_min_conf: 0.5  # telemetry tick counts as a class detection (vote) from this confidence (= node gate)
+    level_margin_db: 4.5     # CAL: telemetry level this far above the node floor counts as level evidence
+                             # (3 x the 1.5 dB tick fluctuation, so quiet nodes rarely add spurious weight)
+    level_join_spacings: 1.0 # level-only telemetry (no class) joins an incident only within this many spacings,
+                             # and never keeps it alive (only class evidence does)
+    telemetry_vote_weight: 0.5  # a telemetry tick's vote weighs half an alert (alerts passed the 2-tick gate)
+  confirm:
+    min_nodes: 2             # confirmed if >= this many neighbouring nodes contribute class evidence (incident or track)
+    repeat_alerts: 2         # ... or one node gives this many alerts
+    repeat_min_conf: 0.75    # ... each with at least this confidence
+  tracking:
+    max_speed_mps:           # plausible movement speed along the fence per class
+      walk_run: 3.0
+      vehicle: 15.0
+      climbing_cutting: 3.0
+      digging: 3.0
+      default: 3.0
+    position_tolerance_spacings: 0.5   # localisation uncertainty allowed when linking (x spacing)
+    timeout_s: 30.0          # a track stays linkable this long after its last evidence (walker gap between nodes:
+                             # ~14 s at 1.4 m/s; 30 s covers walkers down to ~0.7 m/s)
+    velocity_incidents: 3    # velocity = least-squares slope of the centroids of the track's last N incidents
+  weather:
+    raised_db: 3.0           # CAL: node is "raised" when its level is this far above its floor ...
+    weak_conf: 0.7           # ... or it reports a non-noise class with confidence below this
+    min_fraction: 0.5        # environmental if at least this fraction of online telemetry nodes are raised ...
+    min_span_spacings: 3.0   # ... spread over at least this many spacings of fence ...
+    similar_db: 4.0          # CAL: ... with similar levels (std of raised levels <= this)
+    on_window_s: 5.0         # ENVIRONMENTAL turns on when the condition held in >= half the ticks of this window
+    hold_s: 10.0             # ... and stays on this long after the condition last held
+    peak_margin_db: 6.0      # CAL: local-peak exception: node level >= median of other online nodes + this ...
+    peak_neighbour_db: 3.0   # CAL: ... and >= each online neighbour + this (an intruder in a storm is still caught)
+    source_agree_nodes: 3    # NOT weather if this many raised nodes report the same non-noise class with
+    source_min_conf: 0.0     # conf >= this (a loud vehicle raises many nodes but is heard as a vehicle; storm
+                             # misclassifications are scattered over 4 classes: 3 alike on ~0.1% of ticks)
+  gap:
+    hold_s: 60.0             # a track heading into an offline node's stretch is kept alive by prediction this long
+  output:
+    update_min_interval_s: 1.0  # at most one "update" per incident per this many seconds
+    move_threshold_m: 2.0       # position change that triggers an update
+    topic: sentrymesh/system/incident

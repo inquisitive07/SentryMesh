@@ -80,14 +80,17 @@ class TickOutput:
 
 
 class SimNode:
-    def __init__(self, node_id: str, cfg: dict, classifier: Classifier, publisher):
+    def __init__(self, node_id: str, cfg: dict, classifier: Classifier, publisher, noise_floor_db: float = 0.0):
         self.node_id = node_id
+        # Quiet noise floor (dB re nominal) the node measured at installation; reported in telemetry.
+        self.noise_floor_db = round(float(noise_floor_db), 2)
+        self.telemetry = bool((cfg.get("telemetry") or {}).get("enabled", False))
         n = cfg["node"]
         self.thr = float(n["detect_snr_db"])
         self.heartbeat_s = float(n["heartbeat_s"])
         self.firmware = cfg["mqtt"]["firmware_version"]
         prefix = cfg["mqtt"]["topic_prefix"]
-        self.topic = {k: f"{prefix}/{node_id}/{k}" for k in ("alert", "heartbeat", "status")}
+        self.topic = {k: f"{prefix}/{node_id}/{k}" for k in ("alert", "heartbeat", "status", "telemetry")}
         self.gate = AlertGate(float(n["alert_min_confidence"]), int(n["alert_consecutive_ticks"]),
                               float(n["alert_cooldown_s"]))
         self.classifier = classifier
@@ -134,4 +137,9 @@ class SimNode:
             alert = {"node_id": self.node_id, "timestamp": now.isoformat(), "class": pred,
                      "confidence": conf, "verified": bool(verified)}
             self.pub.publish(self.node_id, self.topic["alert"], json.dumps(alert))
+        if self.telemetry:
+            self.pub.publish(self.node_id, self.topic["telemetry"], json.dumps({
+                "node_id": self.node_id, "timestamp": now.isoformat(),
+                "vib_level": round(float(sig.snr_db[0]), 2), "aud_level": round(float(sig.snr_db[1]), 2),
+                "noise_floor": self.noise_floor_db, "top_class": pred, "top_conf": conf}))
         return TickOutput(detected, true_cls, pred, conf, alert)
