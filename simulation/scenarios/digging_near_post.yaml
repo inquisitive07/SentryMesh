@@ -1,0 +1,11 @@
+name: digging_near_post
+description: >
+  Someone digs under the north fence just outside, 8 m from sim_07 (s = 228 m), for 90 s.
+duration: 120
+events:
+  - id: dig1
+    type: digging
+    start: 15
+    duration: 90
+    fence_s: 228
+    offset_m: -1.0

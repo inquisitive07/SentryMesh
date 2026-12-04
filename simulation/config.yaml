@@ -1,0 +1,89 @@
+# SentryMesh simulation configuration.
+# Units: metres, seconds. Signal levels are linear amplitudes relative to a node's
+# nominal noise floor (floor = 1.0), so SNR_dB = 20*log10(received / floor).
+# Values marked CAL are "to be calibrated from field recordings" (Phase 5).
+
+world:
+  # Closed polyline in local metres (last point joins back to the first). Default: 100 x 60 m rectangle.
+  perimeter: [[0, 0], [100, 0], [100, 60], [0, 60]]
+  # Gate: arc-length position along the perimeter (s = 50 -> middle of the south side) and width.
+  gate: {s: 50.0, width_m: 6.0}
+  nodes:
+    count: 8            # used when spacing_m is null
+    spacing_m: null     # if set, place a node every spacing_m metres instead of using count
+    offset_m: 20.0      # arc-length of the first node from perimeter point 0
+    first_id: 2         # ids sim_02, sim_03, ...
+
+mqtt:
+  host: 127.0.0.1     # not "localhost": on Windows that tries IPv6 first and costs ~2 s per connect
+  port: 1883
+  topic_prefix: sentrymesh
+  firmware_version: sim-0.1
+  qos: 1
+
+node:
+  tick_s: 0.5                 # same as the real node
+  heartbeat_s: 10.0
+  detect_snr_db: 6.0          # CAL: detection when SNR on either channel exceeds this
+  alert_min_confidence: 0.5   # gate (same as real node)
+  alert_consecutive_ticks: 2  # gate (same as real node)
+  alert_cooldown_s: 3.0       # per class (same as real node)
+  noise_floor_spread_db: 1.0  # CAL: node-to-node variation of the noise floor (std, dB)
+  noise_fluctuation_db: 1.5   # CAL: tick-to-tick fluctuation of received level (std, dB)
+
+signal:
+  # Attenuation A(d) = (d0 / max(d, d0))^n * exp(-alpha * d), per channel.
+  attenuation:
+    vibration: {d0: 1.0, n: 1.0, alpha: 0.08}   # CAL: fence/ground vibration fades fast
+    acoustic:  {d0: 1.0, n: 1.0, alpha: 0.01}   # CAL: spherical spreading + air absorption
+  # Source level at d0 for strength = 1 (relative to floor). CAL for all rows.
+  sources:
+    walk_run:         {vibration: 40.0,  acoustic: 20.0}
+    climbing_cutting: {vibration: 200.0, acoustic: 60.0}
+    digging:          {vibration: 120.0, acoustic: 30.0}
+    vehicle:          {vibration: 150.0, acoustic: 200.0}
+    animal:           {vibration: 40.0,  acoustic: 20.0}   # walk-like; scale with event strength (~0.3)
+  # Environmental noise added to every node's floor (rms, relative to floor) at strength = 1. CAL.
+  environment:
+    wind: {vibration: 1.5, acoustic: 1.0}   # fence rattle, mic buffeting
+    rain: {vibration: 0.6, acoustic: 1.2}
+    gust_tau_s: 4.0        # CAL: correlation time of the shared gust process
+    gust_std: 0.35         # CAL: relative std of the shared gust process
+    node_variation_std: 0.25   # CAL: relative per-node, per-tick variation
+
+classifier:
+  classes: [normal_noise, walk_run, vehicle, digging, climbing_cutting]
+  # What the classifier "hears" for each true source type.
+  input_class:
+    walk_run: walk_run
+    climbing_cutting: climbing_cutting
+    digging: digging
+    vehicle: vehicle
+    animal: walk_run          # animals sound/feel like footsteps -> realistic false alarms
+    wind: normal_noise
+    rain: normal_noise
+    background: normal_noise
+  # Confusion matrix P(predicted | true). Rows = true class, columns in `classes` order.
+  # Start point from the brief: 0.8 correct, rest spread evenly. The real mic model measures
+  # ~83% on unseen ESC-50 clips, so 0.8 is not better than the real node. Never tune upward.
+  confusion:
+    normal_noise:     [0.80, 0.05, 0.05, 0.05, 0.05]
+    walk_run:         [0.05, 0.80, 0.05, 0.05, 0.05]
+    vehicle:          [0.05, 0.05, 0.80, 0.05, 0.05]
+    digging:          [0.05, 0.05, 0.05, 0.80, 0.05]
+    climbing_cutting: [0.05, 0.05, 0.05, 0.05, 0.80]
+  # Confidence = c_min + (c_max - c_min) * (1 - exp(-(SNR_dB - detect_snr_db) / snr_scale_db)) + N(0, noise)
+  confidence:
+    c_min: 0.35            # CAL
+    c_max: 0.95            # CAL
+    snr_scale_db: 8.0      # CAL
+    noise_std: 0.05        # CAL
+    wrong_class_scale: 0.85 # CAL: misclassifications come out less confident. Storm false alarms
+                            # (10 seeds): 0.7 -> 0/run, 0.85 -> 0.7/run, 1.0 -> 1.9/run. 0.85 chosen so the
+                            # node-level weather false-alarm problem is not hidden.
+
+cctv:
+  # Circular coverage zones. An alert is verified if an online camera's zone contains the true source.
+  cameras:
+    - {id: cam_gate, center: [50, 0], radius_m: 15.0}
+    - {id: cam_ne,   center: [100, 60], radius_m: 15.0}

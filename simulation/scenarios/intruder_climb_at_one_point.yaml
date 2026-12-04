@@ -1,0 +1,21 @@
+name: intruder_climb_at_one_point
+description: >
+  A person approaches the east fence from outside, climbs/cuts at s = 150 m (10 m from sim_05,
+  30 m from sim_06) for 30 s, then walks away inside.
+duration: 90
+events:
+  - id: approach
+    type: walk_run
+    start: 10
+    speed: 1.2
+    waypoints: [[118, 50], [101, 50]]
+  - id: climb
+    type: climbing_cutting
+    start: 25
+    duration: 30
+    fence_s: 150
+  - id: inside
+    type: walk_run
+    start: 55
+    speed: 1.4
+    waypoints: [[99, 50], [70, 35]]

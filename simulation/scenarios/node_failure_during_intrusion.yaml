@@ -1,0 +1,13 @@
+name: node_failure_during_intrusion
+description: >
+  A person walks inside the fence from s = 100 to s = 270 m (past sim_04..sim_08). sim_06 fails
+  at 40 s, before the walker reaches it (~67 s): it goes offline and misses the intruder.
+duration: 140
+node_failures:
+  - {node: sim_06, at: 40}
+events:
+  - id: intruder1
+    type: walk_run
+    start: 10
+    speed: 1.4
+    fence_path: {from_s: 100, to_s: 270, offset_m: 1.5}
