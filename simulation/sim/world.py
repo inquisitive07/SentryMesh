@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .geo import GeoFrame, camera_center, frame_from_config, local_perimeter
+
 
 @dataclass(frozen=True)
 class NodeSite:
@@ -16,7 +18,8 @@ class NodeSite:
 class World:
     def __init__(self, cfg: dict):
         w = cfg["world"]
-        pts = np.asarray(w["perimeter"], dtype=float)
+        self.geo: GeoFrame | None = frame_from_config(cfg)
+        pts = local_perimeter(cfg)   # geo.perimeter_latlon replaces world.perimeter when set
         if len(pts) < 3:
             raise ValueError("perimeter needs at least 3 points")
         self.vertices = pts
@@ -45,6 +48,11 @@ class World:
             for i in range(count)
         ]
         self.node_xy = np.array([nd.xy for nd in self.nodes])
+        # CCTV cameras with local centres (config may give center or center_latlon)
+        self.cameras = [dict(c, center=camera_center(c, self.geo).tolist()) for c in cfg.get("cctv", {}).get("cameras", [])]
+
+    def latlon(self, x: float, y: float) -> tuple[float, float] | None:
+        return None if self.geo is None else self.geo.to_latlon(x, y)
 
     def point_at(self, s: float) -> np.ndarray:
         """Point on the fence at arc-length s (wraps around)."""

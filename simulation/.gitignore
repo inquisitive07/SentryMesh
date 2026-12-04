@@ -1,1 +1,3 @@
 runs/
+# the root .gitignore ignores amqtt.yaml everywhere; this one is the demo broker config, keep it
+!amqtt.yaml

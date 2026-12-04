@@ -18,9 +18,21 @@ world:
   real_nodes:
     - {id: node_01, s: 40.0}
 
+geo:
+  # Where the fence is on Earth (used by the 3D viewer; local metres stay the simulation's working frame).
+  # Option A: anchor the rectangle above: perimeter point 0 (local [0, 0]) sits at lat/lon, and the local +x
+  #           axis (point 0 -> point 1) points at compass bearing heading_deg (0 = north, 90 = east).
+  # Option B: perimeter_latlon: ordered [lat, lon] fence corners; REPLACES world.perimeter (spacing logic unchanged;
+  #           cameras may then use center_latlon: [lat, lon] instead of center).
+  # FILL IN: these are PLACEHOLDER values (a university campus in California), not the project campus.
+  # Put the real campus coordinates here.
+  anchor: {lat: 37.42940, lon: -122.16970, heading_deg: 90.0}   # FILL IN
+  perimeter_latlon: null                                          # FILL IN (optional), e.g. [[lat, lon], ...]
+
 mqtt:
   host: 127.0.0.1     # not "localhost": on Windows that tries IPv6 first and costs ~2 s per connect
   port: 1883
+  ws_port: 9001       # websocket listener for the browser viewer (simulation/amqtt.yaml)
   topic_prefix: sentrymesh
   firmware_version: sim-0.1
   qos: 1

@@ -1,0 +1,80 @@
+/* Dark theme matching the React dashboard (bg #0b1120, panels #0f172a, borders #334155). */
+:root {
+  --bg: #0b1120;
+  --panel: rgba(15, 23, 42, 0.88);
+  --border: #334155;
+  --text: #f8fafc;
+  --muted: #94a3b8;
+  --green: #22c55e;
+  --yellow: #eab308;
+  --amber: #f59e0b;
+  --red: #ef4444;
+  --grey: #64748b;
+  --blue: #38bdf8;
+}
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 13px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+#cesiumContainer { position: absolute; inset: 0; }
+.hidden { display: none !important; }
+.muted { color: var(--muted); }
+.small { font-size: 11px; }
+
+.panel { position: absolute; background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); }
+.panel h2 { margin: 0 0 6px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.panel section { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.panel section:last-child { border-bottom: 0; }
+
+#left { top: 54px; left: 12px; width: 285px; max-height: calc(100% - 130px); overflow-y: auto; }
+#right { top: 54px; right: 12px; width: 330px; max-height: calc(100% - 130px); overflow-y: auto; }
+#bottom { left: 50%; transform: translateX(-50%); bottom: 34px; padding: 6px 10px; display: flex; gap: 6px;
+  align-items: center; white-space: nowrap; }
+#bottom .sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+
+#simLabel { position: absolute; top: 12px; left: 12px; padding: 6px 12px; border-radius: 8px; font-weight: 700;
+  letter-spacing: 0.12em; background: rgba(245, 158, 11, 0.16); border: 1px solid var(--amber); color: var(--amber); }
+#simLabel span { font-weight: 500; letter-spacing: 0.02em; color: var(--text); }
+#banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 8px 18px; font-weight: 800;
+  letter-spacing: 0.15em; color: #0b1120; background: var(--amber); border-radius: 8px; animation: blink 1.2s infinite; }
+@keyframes blink { 50% { opacity: 0.55; } }
+#notice { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); max-width: 520px; padding: 8px 12px;
+  background: rgba(127, 29, 29, 0.9); border: 1px solid var(--red); border-radius: 8px; }
+
+button { background: #1e293b; color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+  padding: 5px 9px; cursor: pointer; font: inherit; }
+button:hover { background: #334155; }
+button.active { border-color: var(--amber); color: var(--amber); }
+button.danger { border-color: #7f1d1d; }
+button.danger:hover { background: #7f1d1d; }
+input { width: 56px; background: #0b1120; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+.row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.buttons { display: flex; flex-direction: column; gap: 4px; }
+.buttons button { text-align: left; }
+.buttons button small { display: block; color: var(--muted); font-size: 10.5px; white-space: normal; }
+
+.chip { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.chip.quiet { background: rgba(34, 197, 94, 0.18); color: var(--green); }
+.chip.raised { background: rgba(234, 179, 8, 0.18); color: var(--yellow); }
+.chip.alerting { background: rgba(239, 68, 68, 0.22); color: var(--red); }
+.chip.offline, .chip.nodata { background: rgba(100, 116, 139, 0.25); color: var(--muted); }
+.chip.ok { background: rgba(56, 189, 248, 0.16); color: var(--blue); }
+.chip.down { background: rgba(100, 116, 139, 0.3); color: var(--muted); }
+.chip.env { background: rgba(245, 158, 11, 0.2); color: var(--amber); }
+.nodeRow, .condRow { display: flex; justify-content: space-between; align-items: center; padding: 2px 0; }
+.real { color: var(--blue); font-weight: 700; font-size: 10px; margin-left: 4px; }
+
+.feedItem { border-left: 3px solid var(--grey); padding: 4px 8px; margin-bottom: 6px; background: rgba(30, 41, 59, 0.6);
+  border-radius: 0 6px 6px 0; }
+.feedItem.watch { border-color: var(--amber); }
+.feedItem.incident { border-color: var(--red); }
+.feedItem.suppressed { border-color: var(--grey); }
+.feedItem.closed { opacity: 0.55; }
+.feedItem .head { display: flex; justify-content: space-between; font-weight: 600; }
+.feedItem .sub { color: var(--muted); font-size: 11px; }
+.badge { font-size: 10px; padding: 0 5px; border-radius: 4px; margin-left: 4px; }
+.badge.v { background: rgba(56, 189, 248, 0.2); color: var(--blue); }
+.badge.u { background: rgba(100, 116, 139, 0.3); color: var(--muted); }
+.badge.gap { background: rgba(239, 68, 68, 0.2); color: var(--red); }
+
+/* keep Cesium attributions visible but readable on the dark theme */
+.cesium-widget-credits { background: rgba(11, 17, 32, 0.7); padding: 2px 6px; border-radius: 4px; }

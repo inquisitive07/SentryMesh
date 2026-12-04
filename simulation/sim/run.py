@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import shutil
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -48,6 +47,46 @@ def scenario_path(name: str) -> Path:
     return p
 
 
+class RunLog:
+    """One run folder: runs/<ts>_<scenario>_s<seed>/ with events/ticks/alerts/messages CSVs, scenario and config
+    copies, and meta.json on close. Used by sim.run and sim.serve."""
+
+    def __init__(self, name: str, seed: int, cfg: dict, scenario: dict, start_utc: datetime, meta: dict | None = None):
+        base = RUNS_DIR / f"{start_utc.strftime('%Y%m%d_%H%M%S')}_{name}_s{seed}"
+        run_dir, k = base, 1
+        while run_dir.exists():  # back-to-back runs in the same second must not overwrite each other
+            k += 1
+            run_dir = base.with_name(f"{base.name}_{k}")
+        run_dir.mkdir(parents=True)
+        self.dir = run_dir
+        with open(run_dir / "scenario.yaml", "w", encoding="utf-8") as f:
+            yaml.safe_dump(scenario, f, sort_keys=False)
+        with open(run_dir / "config_used.yaml", "w", encoding="utf-8") as f:
+            yaml.safe_dump(cfg, f, sort_keys=False)
+        self.meta = {"scenario": name, "seed": seed, "start_utc": start_utc.isoformat(), **(meta or {})}
+        self.files = {k: open(run_dir / f"{k}.csv", "w", newline="", encoding="utf-8")
+                      for k in ("events", "ticks", "alerts", "messages")}
+        self.writers = {k: csv.DictWriter(self.files[k], fieldnames=cols) for k, cols in
+                        (("events", EVENT_COLS), ("ticks", TICK_COLS), ("alerts", ALERT_COLS),
+                         ("messages", MESSAGE_COLS))}
+        for w in self.writers.values():
+            w.writeheader()
+        self.n_alerts = 0
+
+    def write(self, res):
+        self.writers["events"].writerows(res.events)
+        self.writers["ticks"].writerows(res.ticks)
+        self.writers["alerts"].writerows(res.alerts)
+        self.writers["messages"].writerows(res.messages)
+        self.n_alerts += len(res.alerts)
+
+    def close(self, **extra):
+        for f in self.files.values():
+            f.close()
+        with open(self.dir / "meta.json", "w", encoding="utf-8") as f:
+            json.dump({**self.meta, "alerts": self.n_alerts, **extra}, f, indent=2)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scenario", required=True, help="name in simulation/scenarios/ or a path to a .yaml")
@@ -75,15 +114,9 @@ def main(argv=None):
 
     sim = Simulation(cfg, scenario, seed=a.seed, publisher=pub)
     start_utc = datetime.now(timezone.utc)
-    base = RUNS_DIR / f"{start_utc.strftime('%Y%m%d_%H%M%S')}_{name}_s{a.seed}"
-    run_dir, k = base, 1
-    while run_dir.exists():  # back-to-back runs in the same second must not overwrite each other
-        k += 1
-        run_dir = base.with_name(f"{base.name}_{k}")
-    run_dir.mkdir(parents=True)
-    shutil.copy(spath, run_dir / "scenario.yaml")
-    with open(run_dir / "config_used.yaml", "w", encoding="utf-8") as f:
-        yaml.safe_dump(sim.cfg, f, sort_keys=False)
+    log = RunLog(name, a.seed, sim.cfg, scenario, start_utc,
+                 {"speed": a.speed, "mqtt": pub.enabled, "argv": sys.argv[1:]})
+    run_dir = log.dir
 
     def clock(t: float) -> datetime:
         # MQTT mode: real wall-clock time (so the dashboard shows live times). Offline: start + sim time.
@@ -93,12 +126,6 @@ def main(argv=None):
     print(f"Nodes: {', '.join(f'{s.node_id}@s={s.s:.0f}m' for s in sim.world.nodes)}")
     print(f"Duration {sim.duration:.0f} s, seed {a.seed}, "
           f"{'MQTT ' + str(pub.host) + ':' + str(pub.port) + f' at x{a.speed:g}' if pub.enabled else 'no MQTT'}")
-
-    files = {k: open(run_dir / f"{k}.csv", "w", newline="", encoding="utf-8") for k in ("events", "ticks", "alerts", "messages")}
-    writers = {k: csv.DictWriter(files[k], fieldnames=cols) for k, cols in
-               (("events", EVENT_COLS), ("ticks", TICK_COLS), ("alerts", ALERT_COLS), ("messages", MESSAGE_COLS))}
-    for w in writers.values():
-        w.writeheader()
 
     n_alerts, killed = 0, set()
     try:
@@ -110,10 +137,7 @@ def main(argv=None):
                 if delay > 0:
                     time.sleep(delay)
             res = sim.step(clock(sim.t))
-            writers["events"].writerows(res.events)
-            writers["ticks"].writerows(res.ticks)
-            writers["alerts"].writerows(res.alerts)
-            writers["messages"].writerows(res.messages)
+            log.write(res)
             for n in sim.nodes:
                 if not n.online and n.node_id not in killed:
                     killed.add(n.node_id)
@@ -127,12 +151,7 @@ def main(argv=None):
         print("interrupted")
     finally:
         sim.stop()
-        for f in files.values():
-            f.close()
-        with open(run_dir / "meta.json", "w", encoding="utf-8") as f:
-            json.dump({"scenario": name, "seed": a.seed, "speed": a.speed, "mqtt": pub.enabled,
-                       "start_utc": start_utc.isoformat(), "sim_end_t": sim.t, "alerts": n_alerts,
-                       "argv": sys.argv[1:]}, f, indent=2)
+        log.close(sim_end_t=sim.t)
     print(f"Done: {n_alerts} alerts. Logs in {run_dir}")
 
 

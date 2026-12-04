@@ -61,3 +61,4 @@ in `simulation/`, built in phases, each phase in a NEW conversation.
 ## Decisions (with reason)
 ## Known issues / TODO
 ## Notes for the next phase
+- Never kill processes by name (e.g. taskkill /IM chrome.exe). Only stop processes you started, by their PID.

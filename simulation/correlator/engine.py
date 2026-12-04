@@ -58,6 +58,7 @@ class Incident:
     predict_from: tuple[float, float] | None = None   # (t, s) of the last real fix when prediction started
     cls: str | None = None
     confidence: float = 0.0
+    loc_nodes: int = 1        # nodes used in the last localisation (for the uncertainty radius)
     # output bookkeeping
     emitted: bool = False
     published: bool = False
@@ -249,6 +250,7 @@ class Correlator:
                 weights[nid] = float(sum(e.conf for e in evs if e.kind == "alert" or e.votes))
         if sum(weights.values()) <= 0:
             weights = {nid: 1.0 for nid in per_node}
+        inc.loc_nodes = len(weights)
         ref = self.nodes.s_of(max(weights, key=weights.get))
         tot = sum(weights.values())
         off = sum(w * self.nodes.arc_diff(ref, self.nodes.s_of(nid)) for nid, w in weights.items()) / tot
@@ -311,7 +313,13 @@ class Correlator:
         ok = self._rule([e for e in inc.evidence if not e.suppressed], [e for e in tevs if not e.suppressed])
         verified_by = sorted({e.node_id for e in inc.evidence if e.kind == "alert" and e.verified})
         x, y = self.nodes.xy(inc.position)
+        ll = self.nodes.world.latlon(x, y)
         tr = inc.track
+        # Uncertainty radius (display): one node -> anywhere in its half-spacing; several -> a quarter spacing;
+        # while predicting it grows with the distance travelled since the last real fix.
+        unc = self.nodes.spacing / (2.0 if inc.loc_nodes <= 1 else 4.0)
+        if inc.predicting and inc.predict_from:
+            unc = self.nodes.spacing / 2.0 + 0.25 * abs(tr.velocity) * max(self.t - inc.predict_from[0], 0.0)
         flags = [f"coverage_gap:{g}" for g in tr.gaps]
         return {
             "incident_id": inc.incident_id,
@@ -332,6 +340,9 @@ class Correlator:
             "speed_mps": round(abs(tr.velocity), 2),
             "predicted": inc.predicting,
             "flags": flags,
+            "lat": None if ll is None else round(ll[0], 7),
+            "lon": None if ll is None else round(ll[1], 7),
+            "uncertainty_m": round(unc, 1),
             "_raise": bool(raw_ok),   # internal: neighbour rule passes (publish, possibly as suppressed)
         }
 

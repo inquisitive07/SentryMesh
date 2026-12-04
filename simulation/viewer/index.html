@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SentryMesh 3D perimeter view (simulation)</title>
+    <script>
+      // Cesium loads workers/assets from here (copied by scripts/copy-cesium.mjs).
+      window.CESIUM_BASE_URL = "/cesium/";
+    </script>
+  </head>
+  <body>
+    <div id="cesiumContainer"></div>
+
+    <div id="simLabel">SIMULATION <span>(node_01 = real)</span></div>
+    <div id="banner" class="hidden">WEATHER - SUPPRESSED</div>
+    <div id="notice" class="hidden"></div>
+
+    <aside id="left" class="panel">
+      <section>
+        <h2>Scenario</h2>
+        <div id="simStatus" class="muted">waiting for sim.serve ...</div>
+        <div class="row">
+          <label for="seed">seed</label>
+          <input id="seed" type="number" value="1" min="0" />
+          <button id="stopBtn" class="danger">Stop</button>
+        </div>
+        <div id="scenarioButtons" class="buttons"></div>
+      </section>
+      <section>
+        <h2>Conditions</h2>
+        <div id="conditions"></div>
+      </section>
+      <section>
+        <h2>Nodes</h2>
+        <div id="nodeList"></div>
+      </section>
+    </aside>
+
+    <aside id="right" class="panel">
+      <section>
+        <h2>Incidents <span class="muted small">(correlator)</span></h2>
+        <div id="feed"></div>
+      </section>
+    </aside>
+
+    <div id="bottom" class="panel">
+      <button data-cam="overview">Overview</button>
+      <button data-cam="gate">Gate</button>
+      <button data-cam="follow">Follow intruder</button>
+      <span class="sep"></span>
+      <button id="dayNight">Night</button>
+      <span class="sep"></span>
+      <span id="conn" class="muted small">MQTT: connecting</span>
+      <span id="sceneMode" class="muted small"></span>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

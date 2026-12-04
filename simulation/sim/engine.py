@@ -83,7 +83,7 @@ class Simulation:
                       for i, site in enumerate(self.world.nodes)]
         self.dt = float(self.cfg["node"]["tick_s"])
         self.duration = float(scenario["duration"])
-        self.cameras = self.cfg["cctv"]["cameras"]
+        self.cameras = self.world.cameras
         self.cctv_outages = scenario.get("cctv_outages", [])
         self.failures = {f["node"]: float(f["at"]) for f in scenario.get("node_failures", [])}
         unknown = set(self.failures) - {n.node_id for n in self.nodes}

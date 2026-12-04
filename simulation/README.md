@@ -1,4 +1,4 @@
-# SentryMesh simulation (Phase 1: engine, Phase 2: correlation engine)
+# SentryMesh simulation (Phase 1: engine, Phase 2: correlation engine, Phase 3: 3D view)
 
 Scenario-driven simulator of a fenced perimeter with 8 sensor nodes (`sim_02`..`sim_09`). Each node publishes
 real MQTT alerts/heartbeats/status in the backend's exact formats, so the nodes show up on the existing dashboard.
@@ -13,7 +13,7 @@ python -m pytest -q
 ```
 
 ## Run with the dashboard (4 cmd windows, venv activated in each)
-1. Broker: `amqtt` (or `amqtt -c amqtt.yaml` if you have that file) - listens on port 1883
+1. Broker: `amqtt -c simulationmqtt.yaml` (from the repo root) - TCP 1883 + websocket 9001 for the 3D viewer
 2. Backend: `cd backend && uvicorn app:app --reload`
 3. Dashboard: `cd frontend && npm run dev` -> http://localhost:5173
 4. Simulation: `cd simulation && python -m sim.run --scenario intruder_walk_along_fence`
@@ -85,3 +85,56 @@ python -m correlator.replay runs\<run>        (offline, deterministic -> runs\<r
 python -m correlator.score runs\<run> [runs\*storm_wind_rain*]   (truth comparison; replays if needed)
 ```
 Options: `--alerts-only` (ignore telemetry), `--config` (correlator parameters; replay uses the run's node layout).
+
+
+## 3D view (`viewer/`, CesiumJS) - Phase 3
+Shows the simulation and the correlator live in 3D at the configured site. It adds no detection logic.
+
+### Setup (once)
+1. Site location: `config.yaml` -> `geo:`. Either `anchor {lat, lon, heading_deg}` for the default rectangle
+   (perimeter point 0 at lat/lon, heading = compass bearing of the first fence side), or `perimeter_latlon`
+   (ordered [lat, lon] corners; replaces the rectangle). The values shipped are PLACEHOLDERS marked FILL IN.
+2. Cesium token: create a free token at https://ion.cesium.com/tokens, then in `simulation\viewer`:
+   `copy .env.example .env.local` and put it in `VITE_CESIUM_ION_TOKEN=`. `.env.local` is gitignored: never commit it.
+3. `cd simulation\viewer && npm install` (also copies Cesium's static files into `public\cesium`).
+
+### Demo run order (one cmd window each, venv activated for the Python ones, from the repo root)
+| # | command | what |
+|---|---|---|
+| 1 | `amqtt -c simulation\amqtt.yaml` | broker: TCP 1883 (nodes, backend) + websocket 9001 (viewer) |
+| 2 | `cd backend && uvicorn app:app --reload` | backend (unchanged, 1883) |
+| 3 | `cd frontend && npm run dev` | dashboard http://localhost:5173 |
+| 4 | `cd simulation && python -m sim.serve` | simulator service: nodes stay online, scenarios on request |
+| 5 | `cd simulation && python -m correlator.run` | correlator (incidents, watch, weather state) |
+| 6 | `cd simulation\viewer && npm run dev` | 3D view http://localhost:5174 |
+
+Or run `simulation\start_demo.bat`, which opens all six windows. Optionally, also start node_01's bridge (`ml/live_mic_bridge.py`).
+Click a scenario in the viewer (seed box next to Stop). The dashboard shows the same sim alerts at the same time.
+
+### What you see
+- Fence (wall) and gate, nodes as posts with a glow: green quiet, yellow raised level (telemetry), red alerting,
+  grey offline; pulse rings on detections (size = received level). node_01 has a blue ring and a REAL tag.
+- CCTV cameras with translucent view cones (grey when down). Actors from the simulated truth: people (walk, climb,
+  dig animations), vehicles (boxes), animals. Glb models can be plugged in via `MODEL_URIS` in `src/actors.js`.
+- Correlator: amber WATCH (unconfirmed) and red INCIDENT markers at the estimated position, uncertainty circle,
+  fading trail (dashed while predicted), direction arrow, class label, VERIFIED / UNVERIFIED badge; grey
+  SUPPRESSED when weather-suppressed. Offline node: coverage-gap highlight on its stretch (red while a track is
+  predicted through it). Rain particles follow the simulated weather; the "WEATHER - SUPPRESSED" banner follows the
+  correlator's environmental flag.
+- Overlay: scenario buttons, conditions (simulated weather, correlator state, CCTV), node list, incident feed,
+  camera presets (overview, gate, follow intruder), day/night, and a permanent "SIMULATION (node_01 = real)" label.
+
+### Scene and options
+- `auto` (default): Google Photorealistic 3D Tiles if the token can use them, else Cesium OSM Buildings + ion imagery.
+  Force the fallback with `?scene=fallback` or `VITE_SCENE=fallback`. With no token: OpenStreetMap imagery, flat ground.
+- `?rain=0` turns rain particles off (slow GPUs). Broker URL: `VITE_MQTT_URL` (default `ws://127.0.0.1:9001`).
+
+### Topics used by the 3D view (SIMULATION topics are viewer-only; the backend ignores them)
+| topic | from | content |
+|---|---|---|
+| `sentrymesh/sim/layout` (retained) | sim.serve | fence corners, gate, nodes, cameras in lat/lon (computed by `sim/geo.py`) |
+| `sentrymesh/sim/state` (retained) | sim.serve | idle / scenario, t, duration, run folder, list of scenarios |
+| `sentrymesh/sim/truth` | sim.serve | per tick: active events (type, x, y, lat, lon, heading, strength), weather, CCTV, offline nodes |
+| `sentrymesh/sim/control` | viewer | `{"cmd":"start","scenario":..,"seed":..}` / `{"cmd":"stop"}` |
+| `sentrymesh/system/incident`, `/watch` | correlator | confirmed (or weather-suppressed) / unconfirmed incidents (+ lat, lon, uncertainty_m) |
+| `sentrymesh/system/weather` (retained) | correlator | `{"environmental": bool}` |
