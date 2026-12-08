@@ -17,6 +17,9 @@ seeds:
 match:
   tolerance_spacings: 2.0
   grace_s: 5.0             # = correlator incident window (an incident row may lag its evidence by this much)
+  carryover_s: 5.0         # an incident already open when an event starts is credited with that event only by a
+                           # non-predicted row more than this long after the event's start (= incident window: by then
+                           # it must have had new evidence to still be open). Raw alerts are unaffected.
 
 sites:
   dj_hostel: {}                                        # the active site of frozen_config.yaml (210.2 m)
@@ -55,6 +58,13 @@ experiments:
     title: Node spacing
     scenarios: [intruder_walk_along_fence, intruder_climb_at_one_point, vehicle_at_gate, digging_near_post]
     sweep: {param: node_count, values: [6, 8, 10, 12, 16]}
+  E3R:
+    title: Node spacing, random node placement (placement-artefact check)
+    # as E3, but each seed shifts the whole node layout by a random fraction of a spacing, so the fixed scenario
+    # events sit at random positions relative to the nodes (E3 keeps the layout fixed: a fixed event can fall right
+    # next to a node for one count and midway between nodes for another)
+    scenarios: [intruder_walk_along_fence, intruder_climb_at_one_point, vehicle_at_gate, digging_near_post]
+    sweep: {param: node_count_random_phase, values: [6, 8, 10, 12, 16]}
   E4:
     title: Node accuracy sweep (confusion-matrix correct rate; 0.8 = frozen default)
     scenarios: [intruder_walk_along_fence, intruder_climb_at_one_point, vehicle_at_gate, digging_near_post,

@@ -48,7 +48,8 @@ def git_commit() -> str:
         h = subprocess.run(["git", "rev-parse", "--short=10", "HEAD"], cwd=root, capture_output=True, text=True,
                            check=True).stdout.strip()
         dirty = subprocess.run(["git", "status", "--porcelain", "--", "simulation/sim", "simulation/correlator",
-                                "simulation/evaluation/frozen_config.yaml"], cwd=root, capture_output=True,
+                                "simulation/evaluation/*.py",
+                                "simulation/evaluation/*.yaml", "simulation/evaluation/*.html"], cwd=root, capture_output=True,
                                text=True).stdout.strip()
         return h + ("-dirty" if dirty else "")
     except (OSError, subprocess.CalledProcessError):
@@ -121,6 +122,13 @@ def apply_setting(param: str | None, value, cfg: dict, sc: dict, seed: int, fail
     elif param == "node_count":
         length = World(cfg).length
         cfg["world"]["nodes"].update(count=int(value), spacing_m=None, offset_m=round(length / (2 * int(value)), 2))
+    elif param == "node_count_random_phase":
+        # same node count, but the whole node layout is shifted by a random fraction of a spacing per seed, so the
+        # fixed scenario events land at a random position relative to the nodes (placement-artefact check, E3R)
+        length = World(cfg).length
+        sp = length / int(value)
+        phase = float(np.random.default_rng([seed, 777, int(value)]).uniform(0.0, sp))
+        cfg["world"]["nodes"].update(count=int(value), spacing_m=None, offset_m=round(phase, 2))
     elif param == "node_accuracy":
         cfg["classifier"]["confusion"] = confusion(float(value), cfg["classifier"]["classes"])
     elif param == "wrong_class_scale":
@@ -142,6 +150,54 @@ def load_scenario(name: str, inline: dict) -> dict:
     if name in inline:
         return {"name": name, **copy.deepcopy(inline[name])}
     return load_yaml(SCENARIO_DIR / f"{name}.yaml")
+
+
+# --- scoring ------------------------------------------------------------------------------------
+def score_logs(events, alerts, incs: dict, node_s: dict, length: float, tol: float, grace: float,
+               duration: float, carry: float, ticks=None, vote_min_conf: float = 0.5) -> dict:
+    """Metrics for the scoring modes (metrics.MODES + metrics.WATCH_MODES) from a run's logs."""
+    truth = metrics.event_tracks(events)
+    sup_alerts = metrics.support_times(alerts)
+    sup_tel = metrics.support_times(alerts, ticks, vote_min_conf)
+    sources = {"raw": metrics.raw_alarm_rows(alerts, node_s)}
+    for m_ in ("alerts_only", "alerts_telemetry"):
+        sources[m_] = metrics.incident_alarm_rows(incs[m_])
+        sources[m_ + "_watch"] = metrics.incident_alarm_rows(incs[m_], watch=True)
+    modes = {}
+    for mode, rows in sources.items():
+        sup = sup_tel if mode.startswith("alerts_telemetry") else sup_alerts
+        m = metrics.score(rows, truth, length, tol, grace, duration, carry, sup)
+        m["incidents"] = len(alerts) if mode == "raw" else metrics.count_incidents(incs[mode.replace("_watch", "")])
+        modes[mode] = m
+    return modes
+
+
+def _vote_conf() -> float:
+    return float(load_yaml(FROZEN)["correlator"]["incident"]["telemetry_min_conf"])
+
+
+def _read_gz(path: Path) -> list[dict]:
+    with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def rescore_dir(d: Path, git: str, carry: float) -> dict:
+    """Re-score a finished run from its saved logs with the current metrics (no re-simulation). Keeps the
+    simulation commit in "git" and records the scoring commit in "scoring_git"."""
+    d = Path(d)
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    res = json.loads((d / "result.json").read_text(encoding="utf-8"))
+    lay = meta["layout"]
+    incs = {"alerts_telemetry": _read_gz(d / "incidents.csv.gz"),
+            "alerts_only": _read_gz(d / "incidents_alerts_only.csv.gz")}
+    res["modes"] = score_logs(_read_gz(d / "events.csv.gz"), _read_gz(d / "alerts.csv.gz"), incs,
+                              {n["id"]: n["s"] for n in lay["nodes"]}, lay["length"], meta["tolerance_m"],
+                              meta["grace_s"], res["duration_s"], carry, _read_gz(d / "ticks.csv.gz"),
+                              _vote_conf())
+    res["scoring_git"] = git
+    with open(d / "result.json", "w", encoding="utf-8") as f:
+        json.dump(res, f, indent=1)
+    return res
 
 
 # --- one job --------------------------------------------------------------------------------------
@@ -189,16 +245,10 @@ def run_job(job: dict) -> dict:
     baseline_spacing = World(site_config(base, job["site_spec"])[0]).length / int(base["world"]["nodes"]["count"])
     tol = float(job["match"]["tolerance_spacings"]) * baseline_spacing
     grace = float(job["match"]["grace_s"])
-    truth = metrics.event_tracks(events)
     node_s = {n.node_id: n.s for n in world.nodes}
-    sources = {"raw": metrics.raw_alarm_rows(alerts, node_s),
-               "alerts_only": metrics.incident_alarm_rows(incs["alerts_only"]),
-               "alerts_telemetry": metrics.incident_alarm_rows(incs["alerts_telemetry"])}
-    modes = {}
-    for mode, rows in sources.items():
-        m = metrics.score(rows, truth, world.length, tol, grace, sim.duration)
-        m["incidents"] = len(alerts) if mode == "raw" else metrics.count_incidents(incs[mode])
-        modes[mode] = m
+    modes = score_logs(events, alerts, incs, node_s, world.length, tol, grace, sim.duration,
+                       float(job["match"]["carryover_s"]), ticks,
+                       float(base["correlator"]["incident"]["telemetry_min_conf"]))
 
     d = job_dir(Path(job["out_root"]), job)
     d.mkdir(parents=True, exist_ok=True)
@@ -217,7 +267,7 @@ def run_job(job: dict) -> dict:
     _write_gz(d / "incidents.csv.gz", INCIDENT_COLS, incs["alerts_telemetry"])
     _write_gz(d / "incidents_alerts_only.csv.gz", INCIDENT_COLS, incs["alerts_only"])
     result = {**{k: meta[k] for k in ("exp", "site", "param", "value", "scenario", "seed", "git", "config_sha")},
-              "duration_s": sim.duration, "raw_alerts": len(alerts), "modes": modes}
+              "duration_s": sim.duration, "raw_alerts": len(alerts), "scoring_git": job["git"], "modes": modes}
     with open(d / "result.json", "w", encoding="utf-8") as f:
         json.dump(result, f, indent=1)
     return result

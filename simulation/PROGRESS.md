@@ -1,14 +1,16 @@
 # Simulation progress
 ## Status
 - Phase 1: done (2026-12-04) | Phase 2: done (2026-12-04) | Phase 3: done (2026-12-04; follow-up 2026-12-08: real site,
-  multi-site config, viewer fixes/performance/UX) | Phase 4: code done 2026-12-08, full run 5547/6800 (see Known
-  issues) | Phase 5: not started
+  multi-site config, viewer fixes/performance/UX) | Phase 4: done 2026-12-08 (+ follow-up: two-way detection,
+  per-scenario FA, E3R placement check, key_results.md; 8800 runs) | Phase 5: not started
 
 ## How to run (current)
 From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simulation\requirements.txt` (once).
-- Tests: `cd simulation && python -m pytest -q` (50 tests: 12 sim + 16 correlator + 9 geo/serve/sites + 13 evaluation)
-- Evaluation: `python -m evaluation.run_all [--quick] [--only E1,E2] [--force] [--report-only] [--workers N]`
-  (quick 680 runs ~3.5 min; full 6800 runs ~25-30 min on 8 cores; resumable) -> `evaluation/results/summary.md`
+- Tests: `cd simulation && python -m pytest -q` (54 tests: 12 sim + 16 correlator + 9 geo/serve/sites + 17 evaluation)
+- Evaluation: `python -m evaluation.run_all [--quick] [--only E1,E2] [--force] [--rescore] [--report-only] [--workers N]`
+  (quick 680 runs ~3.5 min; full 6800 runs ~28 min with 7 workers, ~50 min with 4; resumable; `--rescore` = re-score
+  saved logs with the current metrics, ~5 min) -> `evaluation/results/summary.md`, `key_results.md` (one page),
+  `E*/results.csv`, `E*/events_results.csv` (per event), `figures/`. `--only` limits simulation; the report is always complete
 - Offline backup view: `python -m evaluation.replay_view runs\<run>` -> `<run>\replay.html` (`#t=60&play`)
 - Sites: `python -m sim.sites --list`; `python -m sim.sites <lat> <lon>` -> which site the point is in
 - Demo: `simulation\start_demo.bat` (6 windows) or by hand, see README "Demo run order":
@@ -52,21 +54,18 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
 - Outside simulation/ (asked for): `frontend/src/components/FenceLine.jsx` (labels readable with 10+ nodes)
 
 ## Results
-DJ Hostel geometry (210.2 m, 8 sim nodes, spacing 26.3 m), seed 1 unless noted, runs `runs/20261208_0719*`:
-walk 14 alerts -> 2 confirmed incidents, 1 track s 28 -> 92 (+s 1.6 m/s), loc err 3.7/9.6 m, latency 16.5 s;
-climb 1 confirmed, climb loc err 8.1 mean (26.6 max incl. the inside walk), approach walk not detected (2/3 events);
-node failure: 1 track s 79 -> 171 with `coverage_gap:sim_06`, latency 10.5 s; digging confirmed, 5.0 m err;
-cctv_down 2/2 (verified, then sensors only); quiet 0 alerts; storm x10: 7 alerts, 0 confirmed (alerts-only also 0);
-storm_with_intruder x10: caught 10/10 (3.5-6.5 s), but 1 false confirmed incident (seed 4);
-vehicle_at_gate: both events detected, but 1 FALSE confirmed track on the north side (s 128 -> 142): on this small
-site (~75 x 37 m) the vehicle is heard by far nodes. Not tuned (see Known issues).
-Older rectangle results (Phase 2/3) are superseded; the correlator unit tests still run on that rectangle.
-Live check 2026-12-08 (amqtt + sim.serve + correlator.run + viewer, headless Chrome over CDP, Google 3D tiles):
-fence on the real hostel boundary after the 21.0 m tiles offset; walk trail follows the fence round the SE corner;
-Stop / new run clears to the 40 static entities; node failure t = 54-87 s: sim_06 offline (grey) + coverage gap +
-`gap sim_06` badge; labels do not stack; 1366x768 and 1920x1080 layouts; click-to-check site (inside / outside);
-no console errors. FPS in headless SwiftShader (~1 fps, throttled) is NOT a GPU number: 30 fps not yet measured
-on the integrated-GPU laptop (open `?debug=1`).
+Phase 4 (`evaluation/results/key_results.md` / `summary.md`, seeds 101-150, mean ± 95% CI; corr. = alerts+telemetry;
+DJ Hostel [rectangle]):
+- Storm 30 min (E2): raw 11.1 ± 1.4 false alarms/h -> alerts-only 0.8 -> corr. 0.0 [0.0]; E6 x1.0: 53.7/h -> 0.1/h.
+- E1 (7 intrusion scenarios): 24.1 raw alerts/run -> 1.6 confirmed incidents [17.2 -> 1.8]; loc error 5.3 vs 10.8 m
+  [7.4 vs 10.2]; detection confirmed 1.00, WATCH-or-confirmed 1.00, raw 1.00 [0.92 / 0.97 / 1.00].
+- Costs: walk latency 7.6 s vs raw 0.8 s [10.2 vs 2.0]; DJ vehicle_at_gate 1.22 false confirmed incidents/run [0];
+  rect climb approach walk confirmed 0.60 (WATCH-or-confirmed 1.00), inside walk 0.64 (0.64) vs raw 1.00/0.98;
+  E5 3 failed nodes: corr. 0.78 vs raw 0.85 [0.55 vs 0.72].
+- E3R (random layout): rect detection corr. 0.61 -> 0.97, latency 14.2 -> 4.4 s from 6 to 16 nodes (monotone);
+  E3's raw 0.86 at 10-12 nodes and the 32 m latency spike were placement artefacts of the fixed layout.
+Phase 3 live check 2026-12-08: viewer OK on the real hostel boundary (details in git history, commit 304d237).
+30 fps on the integrated-GPU laptop not yet measured (open `?debug=1`).
 
 ## Decisions (with reason)
 Phases 1-2 (unchanged): confusion 0.80 diagonal (never tuned up); telemetry uses no RNG; messages.csv = replay input;
@@ -110,8 +109,15 @@ Phase 4 (2026-12-08):
   MQTT, fixed start time (reproducible). Three modes scored with one rule set (`evaluation/metrics.py`).
 - Matching: alarm row matches an intrusion active within the last 5 s (= incident window) and within 2 x the site's
   BASELINE 8-node spacing along the fence; fixed per site so sparse layouts in E3 are not scored more leniently.
-  Raw alarm = each alert at its node; correlated alarm = each ever-confirmed incident. Closing/predicted rows are
-  not used for localisation error.
+  Raw alarm = each alert at its node; correlated alarm = each ever-confirmed incident (WATCH-or-confirmed view also
+  counts unconfirmed, non-suppressed rows). Two SCORING bugs found and fixed (no correlator bug found):
+  (1) closing rows (old position, 5 s after the evidence) are ignored; (2) carry-over: an incident open before an
+  event starts at the same spot is credited only if the sensors produced evidence of that event (ground-truth
+  attributed alert, or telemetry class vote >= 0.5 for alerts+telemetry modes) or it is still open, not predicted,
+  > 5 s after the event start. A first version without the evidence clause under-counted (walker alerts that join
+  the open climb incident are real detections). Predicted rows are not used for localisation error.
+- E3R (follow-up): E3 with the node layout shifted by a random fraction of a spacing per seed (`node_count_random_phase`,
+  own RNG) instead of moving the events: same relative randomisation, keeps the gate/camera meaning of scenarios.
 - Aggregation per seed first (pooling scenarios in E3-E5), then mean ± 95% Student-t CI over seeds.
 - Rectangle site: scenarios, gate, cameras, node offset mapped by relative arc length, same distance from the fence.
 - Real node_01 dropped from evaluation (not simulated). E5 failures: random nodes, random time 5-40 s, own RNG.
@@ -119,16 +125,11 @@ Phase 4 (2026-12-08):
   summary.md, results.csv and figures are committed.
 
 ## Known issues / TODO
-- Phase 4 full run was killed at 5547/6800 runs (system low on memory, not a code error): E5 (800) and 53 E4 runs
-  missing. Finish with `python -m evaluation.run_all` (resumes, ~3 min), then check summary.md/figures and fill in the
-  Results numbers. Results so far record git `304d237655-dirty` (Phase 4 code not yet committed): after committing,
-  `python -m evaluation.run_all --force` (~30 min) re-runs them under the clean commit hash.
-- Weather is spatially uniform, so with 8 nodes both sites give identical RAW storm alerts per seed (E2); only the
-  correlated numbers differ between sites.
-- 30 fps on the integrated-GPU laptop not measured yet: open http://localhost:5174/?debug=1 and note the FPS.
-- Small site: vehicle_at_gate gives a false confirmed track on the far (north) side; storm_with_intruder 1/10 seeds a
-  false confirmed incident. Correlator not retuned (design params were set on the 320 m rectangle); revisit with
-  field recordings (Phase 5) or in Phase 4 analysis. Climb approach walk (outside, east) not detected.
+- Small site: vehicle_at_gate false confirmed incidents on the far side (1.22/run, E1); storm_with_intruder 0.08/run.
+  Short single-node walks (climb approach/inside) often not confirmed. Correlator not retuned; revisit in Phase 5
+  (tuning only on seeds 1-20).
+- Weather is spatially uniform: both sites get identical raw weather alerts per seed (E2/E6).
+- E3 (fixed layout) is kept for reference; use E3R for spacing conclusions.
 - Sites `industry` and `rvce_campus`: names and corners to be added; their gate sides too.
 - Heights: tiles offset is one number for the site; photoreal trees/roofs are not used for placement.
 - Walker latency: first node's incident is only WATCH until the 2nd node hears it.

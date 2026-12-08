@@ -1,5 +1,5 @@
 """Batch evaluation: python -m evaluation.run_all [--quick] [--only E1,E3] [--seeds evaluation|tuning]
-                                                 [--workers N] [--force] [--report-only]
+                                                 [--workers N] [--force] [--rescore] [--report-only]
 
 Runs every experiment of evaluation/experiments.yaml headless (no MQTT, as fast as possible) in parallel over CPU
 cores, skips runs that are already finished with the same frozen config (resumable: just run it again after an
@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-from .runner import EVAL_DIR, EXPERIMENTS, FROZEN, file_sha, git_commit, job_dir, load_yaml, run_job
+from .runner import EVAL_DIR, EXPERIMENTS, FROZEN, file_sha, git_commit, job_dir, load_yaml, rescore_dir, run_job
 
 
 def out_root(seed_set: str, quick: bool) -> Path:
@@ -67,6 +67,14 @@ def _work(job: dict) -> tuple[str, str | None]:
                            f"s{job['seed']}: {type(e).__name__}: {e}"
 
 
+def _rescore(args: tuple[str, str, float]) -> str | None:
+    try:
+        rescore_dir(Path(args[0]), args[1], args[2])
+        return None
+    except Exception as e:
+        return f"{args[0]}: {type(e).__name__}: {e}"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quick", action="store_true", help="5 seeds per setting (fast check)")
@@ -75,6 +83,8 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--force", action="store_true", help="re-run finished runs too (e.g. after committing, so the "
                     "results record a clean git commit)")
+    ap.add_argument("--rescore", action="store_true", help="re-score finished runs from their saved logs with the "
+                    "current metrics (no re-simulation), then rebuild the report")
     ap.add_argument("--report-only", action="store_true", help="only rebuild results.csv, summary.md, figures")
     a = ap.parse_args(argv)
 
@@ -85,7 +95,17 @@ def main(argv=None):
     git, sha = git_commit(), file_sha(FROZEN)
     seeds = seeds_for(exp_cfg, a.seeds, a.quick)
 
-    if not a.report_only:
+    if a.rescore:
+        jobs = [j for j in build_jobs(exp_cfg, only, seeds, root, git, sha) if is_done(j)]
+        t0 = time.monotonic()
+        with mp.Pool(a.workers) as pool:
+            errs = [e for e in pool.imap_unordered(_rescore, [(str(job_dir(root, j)), git, float(exp_cfg["match"]["carryover_s"])) for j in jobs], chunksize=8)
+                    if e]
+        print(f"Re-scored {len(jobs)} runs in {time.monotonic() - t0:.0f} s with scoring commit {git}, "
+              f"{len(errs)} errors")
+        for e in errs:
+            print("ERROR", e, file=sys.stderr)
+    elif not a.report_only:
         jobs = build_jobs(exp_cfg, only, seeds, root, git, sha)
         todo = [j for j in jobs if a.force or not is_done(j)]
         # long runs first so the pool does not end on one slow job
@@ -109,7 +129,7 @@ def main(argv=None):
             raise SystemExit("some runs failed (see above); re-run to retry them")
 
     from .report import build_report
-    build_report(root, exp_cfg, only, seeds, git, sha)
+    build_report(root, exp_cfg, None, seeds, git, sha)   # the report always covers every experiment
 
 
 if __name__ == "__main__":

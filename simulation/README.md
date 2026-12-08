@@ -156,7 +156,8 @@ From `simulation\` with the venv active (`pip install -r requirements.txt` adds 
 - `python -m evaluation.run_all --quick` - 5 seeds per setting (680 runs, ~3-4 min on 8 cores)
 - `python -m evaluation.run_all` - full evaluation, seeds 101-150 (6800 runs, ~30 min). Resumable: run it again
   after an interruption and finished runs are skipped. `--only E2,E6`, `--workers N`, `--force` (re-run all, e.g.
-  after committing so results record a clean commit), `--report-only` (tables/figures only), `--seeds tuning`.
+  after committing so results record a clean commit), `--rescore` (re-score saved logs with the current metrics,
+  ~2 min), `--report-only` (tables/figures only), `--seeds tuning`.
 - Output `evaluation/results/`: `summary.md` (tables, mean ± 95% CI over seeds, Limitations), `E*/results.csv`
   (one row per run x mode, with git commit + config sha), `figures/*.png`. Per-run logs in `E*/runs/` (gitignored).
 - Protocol: correlator tuning only on seeds 1-20; evaluation seeds 101-150; base config frozen in

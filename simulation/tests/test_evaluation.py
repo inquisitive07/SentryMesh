@@ -7,8 +7,8 @@ import pytest
 
 from evaluation import metrics
 from evaluation.replay_view import build_data
-from evaluation.runner import (EXPERIMENTS, FROZEN, apply_setting, confusion, load_yaml, remap_point, run_job,
-                               site_config)
+from evaluation.runner import (EXPERIMENTS, FROZEN, apply_setting, confusion, load_yaml, remap_point, rescore_dir,
+                               run_job, site_config)
 from evaluation.stats import fmt_ci, mean_ci, t975
 
 L = 200.0
@@ -63,6 +63,70 @@ def test_group_counts_once_and_is_true_if_any_row_matches():
     assert m["alarms"] == 2 and m["false_alarms"] == 1 and m["loc_error_mean_m"] == pytest.approx(2.0)
 
 
+def test_closing_row_does_not_detect_a_later_event():
+    """Phase 4 finding: an incident's closing row (old position, sent after the evidence stopped) must not be
+    credited with an event that starts at the same spot after the evidence ended."""
+    truth = metrics.event_tracks(ev_rows("climb", "climbing_cutting", 25, 55, 130)
+                                 + ev_rows("inside", "walk_run", 55, 70, 131, v=1.4))
+    inc = [{"t": 50, "incident_id": "I1", "confirmed": 1, "predicted": 0, "status": "update", "position_m": 128},
+           {"t": 59.5, "incident_id": "I1", "confirmed": 1, "predicted": 0, "status": "closed", "position_m": 128}]
+    m = metrics.score(metrics.incident_alarm_rows(inc), truth, L, 80, 5, 90)
+    assert m["per_event"]["climb"]["latency_s"] == 25.0 and m["per_event"]["inside"]["latency_s"] is None
+
+
+def test_carry_over_needs_new_support_after_the_window():
+    """An incident open before an event starts (same spot) is credited only by a non-predicted row more than
+    carry_s after the event start; then latency = its first matching row (continuous tracking keeps its latency)."""
+    truth = metrics.event_tracks(ev_rows("climb", "climbing_cutting", 25, 55, 130)
+                                 + ev_rows("inside", "walk_run", 55, 75, 131, v=1.4))
+    base = [{"t": 50, "incident_id": "I1", "confirmed": 1, "predicted": 0, "status": "new", "position_m": 128,
+             "suppressed_reason": ""},
+            {"t": 57, "incident_id": "I1", "confirmed": 1, "predicted": 0, "status": "update", "position_m": 133,
+             "suppressed_reason": ""}]
+    m = metrics.score(metrics.incident_alarm_rows(base), truth, L, 80, 5, 90, carry_s=5)
+    assert m["per_event"]["inside"]["latency_s"] is None and m["false_alarms"] == 0
+    # ... unless the sensors heard the new event meanwhile: a walker alert at 56 s joined the open incident
+    sup = metrics.support_times([{"t": "56.0", "source_event_id": "inside"}])
+    m = metrics.score(metrics.incident_alarm_rows(base), truth, L, 80, 5, 90, carry_s=5, support=sup)
+    assert m["per_event"]["inside"]["latency_s"] == pytest.approx(2.0)
+    late_sup = metrics.support_times([{"t": "58.0", "source_event_id": "inside"}])   # after the only row: no credit
+    assert metrics.score(metrics.incident_alarm_rows(base), truth, L, 80, 5, 90, carry_s=5, support=late_sup)[
+        "per_event"]["inside"]["latency_s"] is None
+    later = base + [{"t": 61, "incident_id": "I1", "confirmed": 1, "predicted": 0, "status": "update",
+                     "position_m": 139, "suppressed_reason": ""}]
+    m = metrics.score(metrics.incident_alarm_rows(later), truth, L, 80, 5, 90, carry_s=5)
+    assert m["per_event"]["inside"]["latency_s"] == pytest.approx(2.0)
+    pred = base + [{"t": 61, "incident_id": "I1", "confirmed": 1, "predicted": 1, "status": "update",
+                    "position_m": 139, "suppressed_reason": ""}]
+    assert metrics.score(metrics.incident_alarm_rows(pred), truth, L, 80, 5, 90, carry_s=5)[
+        "per_event"]["inside"]["latency_s"] is None                # prediction alone is not new support
+    new_inc = base + [{"t": 56, "incident_id": "I2", "confirmed": 1, "predicted": 0, "status": "new",
+                       "position_m": 132, "suppressed_reason": ""}]
+    assert metrics.score(metrics.incident_alarm_rows(new_inc), truth, L, 80, 5, 90, carry_s=5)[
+        "per_event"]["inside"]["latency_s"] == pytest.approx(1.0)  # a new incident is always fresh
+
+
+def test_support_times_from_alerts_and_telemetry_votes():
+    alerts = [{"t": "3.0", "source_event_id": "w"}]
+    ticks = [{"t": "1.0", "predicted_class": "walk_run", "confidence": "0.6", "dominant_source": "w"},
+             {"t": "2.0", "predicted_class": "walk_run", "confidence": "0.4", "dominant_source": "w"},   # weak
+             {"t": "2.5", "predicted_class": "normal_noise", "confidence": "0.9", "dominant_source": "w"},
+             {"t": "4.0", "predicted_class": "", "confidence": "", "dominant_source": "w"}]                # offline
+    assert metrics.support_times(alerts)["w"].tolist() == [3.0]
+    assert metrics.support_times(alerts, ticks, 0.5)["w"].tolist() == [1.0, 3.0]
+
+
+def test_watch_rows_include_unconfirmed_but_not_suppressed():
+    inc = [{"t": 1, "incident_id": "I1", "confirmed": 0, "predicted": 0, "status": "new", "position_m": 5,
+            "suppressed_reason": ""},
+           {"t": 1, "incident_id": "I2", "confirmed": 0, "predicted": 0, "status": "new", "position_m": 50,
+            "suppressed_reason": "environmental (weather)"},
+           {"t": 2, "incident_id": "I3", "confirmed": 1, "predicted": 0, "status": "new", "position_m": 90,
+            "suppressed_reason": ""}]
+    assert {r["group"] for r in metrics.incident_alarm_rows(inc)} == {"I3"}
+    assert {r["group"] for r in metrics.incident_alarm_rows(inc, watch=True)} == {"I1", "I3"}
+
+
 def test_no_events_gives_undefined_detection():
     m = metrics.score([{"t": 1.0, "s": 0, "group": 0, "fix": True}], {}, L, 10, 5, 1800)
     assert m["detection_rate"] is None and m["latency_mean_s"] is None
@@ -72,13 +136,13 @@ def test_no_events_gives_undefined_detection():
 def test_raw_and_incident_rows():
     raw = metrics.raw_alarm_rows([{"t": "1.5", "node_id": "sim_02"}, {"t": "2.0", "node_id": "node_99"}],
                                  {"sim_02": 13.1})
-    assert raw == [{"t": 1.5, "s": 13.1, "group": 0, "fix": True}]
+    assert raw == [{"t": 1.5, "s": 13.1, "group": 0, "fix": True, "opened": 1.5, "predicted": False}]
     inc = [{"t": 1, "incident_id": "I1", "confirmed": 0, "predicted": 0, "status": "new", "position_m": 5},
            {"t": 2, "incident_id": "I1", "confirmed": 1, "predicted": 0, "status": "update", "position_m": 6},
            {"t": 3, "incident_id": "I1", "confirmed": "1", "predicted": "1", "status": "update", "position_m": 7},
            {"t": 4, "incident_id": "I1", "confirmed": 1, "predicted": 0, "status": "closed", "position_m": 7}]
     rows = metrics.incident_alarm_rows(inc)
-    assert [r["t"] for r in rows] == [2.0, 3.0, 4.0] and [r["fix"] for r in rows] == [True, False, False]
+    assert [r["t"] for r in rows] == [2.0, 3.0] and [r["fix"] for r in rows] == [True, False]   # closing row skipped
     assert metrics.count_incidents(inc) == 1
 
 
@@ -147,11 +211,16 @@ def test_run_job_and_replay_view(tmp_path):
     r1 = run_job(job)
     r2 = run_job(job)
     assert r1 == r2                                            # reproducible
-    assert set(r1["modes"]) == set(metrics.MODES)
+    assert set(r1["modes"]) == set(metrics.MODES) | set(metrics.WATCH_MODES)
     assert r1["modes"]["alerts_telemetry"]["detection_rate"] == 1.0
     assert r1["modes"]["raw"]["alarms"] == r1["raw_alerts"] > 0
     run = tmp_path / "T" / "runs" / "dj_hostel" / "base" / "tiny_climb" / "s101"
     assert json.loads((run / "result.json").read_text())["config_sha"] == "test"
+    re = rescore_dir(run, "rescored", float(exp["match"]["carryover_s"]))                         # from the gzipped logs = same as in memory
+    assert re["scoring_git"] == "rescored" and re["git"] == "test"
+    for mode, m in r1["modes"].items():                       # layout is saved to 0.01 m: tiny float differences
+        for k, v in m.items():
+            assert re["modes"][mode][k] == (pytest.approx(v, abs=1e-3) if isinstance(v, float) else v)
     d = build_data(run)
     assert d["frames"] >= 60 and "climb" in d["actors"] and len(d["states"]) == 8
     assert any(row[7] == 1 for row in d["incidents"])         # a confirmed incident to show
