@@ -1,0 +1,113 @@
+{
+  "data": {
+    "acoustic": "ESC-50 public dataset (real recordings), resampled to 4 kHz",
+    "vibration": "SIMULATED piezo signals (no public paired dataset); replace with field recordings",
+    "windows": 4292,
+    "recordings": 510,
+    "class_counts": {
+      "normal_noise": 2547,
+      "walk_run": 343,
+      "vehicle": 704,
+      "climbing_cutting": 698
+    }
+  },
+  "split": "5-fold CV on ESC-50 folds (grouped by recording)",
+  "model": {
+    "n_estimators": 25,
+    "max_depth": 10,
+    "min_samples_leaf": 2,
+    "class_weight": "balanced_subsample",
+    "random_state": 42,
+    "n_jobs": -1
+  },
+  "gate": {
+    "conf_threshold": 0.6,
+    "consecutive_windows": 2
+  },
+  "results": {
+    "S1 vibration (simulated)": {
+      "accuracy_mean": 0.7709605965233466,
+      "accuracy_std": 0.006643660005584505,
+      "macro_f1_mean": 0.7048014272915447,
+      "macro_f1_std": 0.006867921943265386,
+      "false_alarm_rate_per_noise_clip": 0.054838709677419356,
+      "detection_rate_per_threat_clip": 0.87,
+      "per_class_f1": {
+        "normal_noise": 0.8180875337066998,
+        "walk_run": 0.3957597173144876,
+        "vehicle": 0.794228356336261,
+        "climbing_cutting": 0.8121212121212121
+      }
+    },
+    "S2 acoustic (ESC-50)": {
+      "accuracy_mean": 0.6948322461125387,
+      "accuracy_std": 0.04584860204669631,
+      "macro_f1_mean": 0.5817673875764158,
+      "macro_f1_std": 0.09105624390548822,
+      "false_alarm_rate_per_noise_clip": 0.07419354838709677,
+      "detection_rate_per_threat_clip": 0.42,
+      "per_class_f1": {
+        "normal_noise": 0.7905079718205413,
+        "walk_run": 0.42546063651591287,
+        "vehicle": 0.4749063670411985,
+        "climbing_cutting": 0.6486486486486487
+      }
+    },
+    "S1+S2 fused": {
+      "accuracy_mean": 0.8465069862212603,
+      "accuracy_std": 0.024968203903913213,
+      "macro_f1_mean": 0.7645816793472133,
+      "macro_f1_std": 0.06870621481767857,
+      "false_alarm_rate_per_noise_clip": 0.016129032258064516,
+      "detection_rate_per_threat_clip": 0.825,
+      "per_class_f1": {
+        "normal_noise": 0.8863419293218721,
+        "walk_run": 0.5180102915951973,
+        "vehicle": 0.8410041841004184,
+        "climbing_cutting": 0.8408408408408409
+      }
+    }
+  },
+  "top_features_fused": [
+    [
+      "vib_crest",
+      0.08434279177232418
+    ],
+    [
+      "vib_band_0_50",
+      0.06619941187173387
+    ],
+    [
+      "mfcc0_std",
+      0.06307206989271026
+    ],
+    [
+      "vib_kurtosis",
+      0.05744758800677159
+    ],
+    [
+      "vib_zcr",
+      0.05468729307003786
+    ],
+    [
+      "vib_peak1_hz",
+      0.04978717843856134
+    ],
+    [
+      "vib_rms",
+      0.04845430683583319
+    ],
+    [
+      "mfcc1_std",
+      0.0439918520628429
+    ],
+    [
+      "aud_rms",
+      0.041193890678260195
+    ],
+    [
+      "mfcc12_std",
+      0.03184789101278806
+    ]
+  ]
+}

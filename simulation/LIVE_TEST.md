@@ -13,7 +13,7 @@ Python windows first run `venv\Scripts\activate`. Close the Arduino Serial Monit
 | 1 | `amqtt -c simulation\amqtt.yaml` | broker listening on 1883 and 9001 |
 | 2 | `cd simulation && python -m sim.serve` | "8 sim nodes online, idle" |
 | 3 | `cd simulation && python -m correlator.run` | prints its log folder `runs\live_<timestamp>`: note it |
-| 4 | `cd ..\ml && python live_mic_bridge.py --port COM12` (your port) | stay quiet 3 s: "Baseline loudness ... noise floor ... dBFS" |
+| 4 | `cd ml && python live_mic_bridge.py --port COM12` (your port) | stay quiet 3 s: "Baseline loudness ... noise floor ... dBFS" |
 | 5 | `cd simulation\viewer && npm run dev` -> http://localhost:5174 | node_01 post with blue ring + REAL tag |
 | (opt) | `cd backend && uvicorn app:app --reload`, `cd frontend && npm run dev` | dashboard shows node_01 alerts |
 

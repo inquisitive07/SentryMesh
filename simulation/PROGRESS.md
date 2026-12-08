@@ -56,7 +56,7 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
 - Phase 4 small refactors (output identical, checked byte for byte): `correlator/replay.py` `run_correlator()`,
   `correlator/output.py` `incident_row()`; `requirements.txt` + matplotlib; `.gitignore` eval run logs
 - Outside simulation/ (asked for): `frontend/src/components/FenceLine.jsx` (labels readable with 10+ nodes);
-  `..\ml\live_mic_bridge.py` (NOT in this git repo; backup `live_mic_bridge.py.bak`): + telemetry, `--no-telemetry`
+  `ml\live_mic_bridge.py` (ml/ now inside the repo, untracked; old version in `live_mic_bridge.py.bak`): + telemetry, `--no-telemetry`
 
 ## Results
 Phase 4 (`evaluation/results/key_results.md` / `summary.md`, seeds 101-150, mean ± 95% CI; corr. = alerts+telemetry;
