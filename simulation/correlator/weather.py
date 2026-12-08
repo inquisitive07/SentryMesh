@@ -6,6 +6,10 @@ fence, with similar levels? If that holds in at least half the ticks of the last
 ENVIRONMENTAL period (kept `hold_s` after the condition last held). Not weather: several raised nodes
 reporting the same non-noise class (a loud vehicle is heard along much of the fence, but heard as a vehicle). Detections in that period are suppressed unless
 the node is a clear local peak above the other nodes and its neighbours.
+
+Config v2 (Phase 4b) option, off when absent (= v1): `baseline_window_s` - the local-peak test uses each node's RISE
+over its own rolling baseline (median of its excess over the last baseline_window_s) instead of its absolute level,
+so a node that is always louder in wind (exposed, no shelter) does not stand out from its neighbours.
 """
 from __future__ import annotations
 
@@ -34,6 +38,10 @@ class WeatherMonitor:
         self.peak_neighbour = float(w["peak_neighbour_db"])
         self.source_agree = int(w["source_agree_nodes"])
         self.source_min_conf = float(w["source_min_conf"])
+        bw = w.get("baseline_window_s")
+        self.baseline_window = None if bw is None else float(bw)
+        self.level_hist: dict[str, deque] = defaultdict(deque)   # node -> (t, excess) over baseline_window
+        self.baseline: dict[str, float] = {}
         self.history: deque[tuple[float, bool]] = deque()
         self.last_on = -np.inf
         self.active = False
@@ -107,6 +115,8 @@ class WeatherMonitor:
         return self.nodes.length - max(gaps)
 
     def update(self, t: float):
+        if self.baseline_window is not None:
+            self._update_baseline(t)
         self.history.append((t, self.condition(t)))
         while self.history and self.history[0][0] <= t - self.on_window:
             self.history.popleft()
@@ -119,9 +129,25 @@ class WeatherMonitor:
         elif was and not self.active:
             self.periods[-1][1] = t
 
+    def _update_baseline(self, t: float):
+        for nid, lv in self.current_levels(t).items():
+            h = self.level_hist[nid]
+            h.append((t, lv))
+            while h and h[0][0] <= t - self.baseline_window:
+                h.popleft()
+            self.baseline[nid] = float(np.median([v for _, v in h]))
+
+    def peak_levels(self, t: float) -> dict[str, float]:
+        """Levels used by the local-peak test: excess over the floor (v1), or rise over the node's own rolling
+        baseline (baseline_window_s set)."""
+        levels = self.current_levels(t)
+        if self.baseline_window is None:
+            return levels
+        return {k: v - self.baseline.get(k, v) for k, v in levels.items()}
+
     # --- exception: a clear local peak ------------------------------------------------------------
     def is_local_peak(self, node_id: str, t: float, conf: float | None = None) -> bool:
-        levels = self.current_levels(t)
+        levels = self.peak_levels(t)
         if node_id not in levels:
             # no telemetry for this node: only a confident (not weak) detection can stand out
             return conf is not None and conf >= self.weak_conf

@@ -28,7 +28,8 @@ from sim.world import World
 from . import metrics
 
 EVAL_DIR = Path(__file__).resolve().parent
-FROZEN = EVAL_DIR / "frozen_config.yaml"
+FROZEN = EVAL_DIR / "frozen_config.yaml"            # correlator config v1 (Phase 4)
+FROZEN_BY_VERSION = {"v1": FROZEN, "v2": EVAL_DIR / "frozen_config_v2.yaml"}   # v2: Phase 4b (correlator only)
 EXPERIMENTS = EVAL_DIR / "experiments.yaml"
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)   # fixed sim start time: runs are reproducible byte for byte
 
@@ -221,7 +222,7 @@ def _write_gz(path: Path, cols, rows):
 def run_job(job: dict) -> dict:
     """job: exp, site, site_spec, param, value, scenario, seed, out_root, inline, match, failure_window,
     git, config_sha. Returns the result dict (also written to result.json)."""
-    base = load_yaml(FROZEN)
+    base = load_yaml(job.get("frozen") or FROZEN)
     cfg, src, dst = site_config(base, job["site_spec"])
     sc = remap_scenario(load_scenario(job["scenario"], job["inline"]), src, dst)
     cfg, sc = apply_setting(job["param"], job["value"], cfg, sc, job["seed"], job["failure_window"])

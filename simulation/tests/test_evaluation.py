@@ -283,3 +283,73 @@ def test_sim_overrides_only_simulation_and_marked_in_config_sha(tmp_path):
                                         "sim_overrides": {"correlator": {"incident": {}}}}}}
     with pytest.raises(ValueError):
         build_jobs(bad, None, [101], tmp_path, "g", "abc")
+
+
+# --- Phase 4b: config v2 ------------------------------------------------------------------------
+def test_config_v2_paths_and_only_correlator_weather_differs():
+    from evaluation.run_all import out_root
+    from evaluation.runner import EVAL_DIR, FROZEN_BY_VERSION, file_sha, load_yaml
+    assert out_root("evaluation", False) == EVAL_DIR / "results"            # v1 paths unchanged
+    assert out_root("tuning", False) == EVAL_DIR / "results_tuning"
+    assert out_root("evaluation", False, "v2") == EVAL_DIR / "results_v2"
+    assert out_root("tuning", True, "v2") == EVAL_DIR / "results_v2_tuning"
+    assert file_sha(FROZEN_BY_VERSION["v1"]) == "45525c7a0a79"
+    v1, v2 = (load_yaml(FROZEN_BY_VERSION[k]) for k in ("v1", "v2"))
+    w2 = v2["correlator"]["weather"]
+    assert {k: w2.pop(k) for k in ("baseline_window_s", "consistency_share")} == \
+        {"baseline_window_s": 60.0, "consistency_share": 0.7}
+    assert v1 == v2                                                          # nothing else differs
+
+
+def test_tuning_weather_differs_from_e2n():
+    from evaluation.runner import EXPERIMENTS, load_yaml
+    from evaluation.tune_v2 import SEEDS, TUNE_WEATHER
+    e2n = load_yaml(EXPERIMENTS)["experiments"]["E2N"]["sim_overrides"]["signal"]["environment"]["nonuniform"]
+    for name in ("T1", "T2"):
+        for k, v in TUNE_WEATHER[name].items():
+            if k != "enabled":
+                assert v != e2n[k], (name, k)
+    assert max(SEEDS) <= 20   # tuning seeds only
+
+
+def test_v1_vs_v2_comparison_table_from_result_files(tmp_path, monkeypatch):
+    """Synthetic result.json files (not real runs): the table reads both folders, marks missing experiments n/a."""
+    from evaluation import compare_v2
+    from evaluation.runner import FROZEN_BY_VERSION, file_sha
+    roots = {"v1": tmp_path / "results", "v2": tmp_path / "results_v2"}
+    monkeypatch.setattr(compare_v2, "ROOTS", roots)
+    for v, det in (("v1", 1), ("v2", 0)):
+        for site in compare_v2.SITES:
+            for seed in (101, 102):
+                m = {"alarms": 2, "true_events": 1, "detected_events": det, "detection_rate": float(det),
+                     "false_alarms": 1 - det, "false_alarms_per_h": 0.0, "latency_mean_s": 5.0 if det else None,
+                     "loc_error_mean_m": 3.0, "incidents": 2,
+                     "per_event": {"intruder1": {"type": "walk_run", "start": 0.0, "latency_s": 5.0 + seed - 101 if det else None}}}
+                d = roots[v] / "E1" / "runs" / site / "base" / "intruder_walk_along_fence" / f"s{seed}"
+                d.mkdir(parents=True)
+                (d / "result.json").write_text(json.dumps({
+                    "exp": "E1", "site": site, "param": None, "value": None, "scenario": "intruder_walk_along_fence",
+                    "seed": seed, "git": f"abc{v}", "config_sha": file_sha(FROZEN_BY_VERSION[v]), "duration_s": 60,
+                    "raw_alerts": 3, "scoring_git": f"abc{v}",
+                    "modes": {k: m for k in ("raw", "alerts_only", "alerts_telemetry", "alerts_only_watch",
+                                             "alerts_telemetry_watch")}}), encoding="utf-8")
+    md = compare_v2.build_comparison([101, 102])
+    assert "v1: config 45525c7a0a79, simulated at git abcv1" in md and "simulated at git abcv2" in md
+    line = next(l for l in md.splitlines() if l.startswith("| detection, confirmed"))
+    assert [c.strip(" |") for c in line.split(" | ")[1:5]] == ["1.00 ± 0.00", "0.00 ± 0.00"] * 2
+    med = next(l for l in md.splitlines() if l.startswith("| walker confirmation delay, median"))
+    assert "5.5 (0 missed)" in med and "- (2 missed)" not in med
+    assert "| E2N storm (wind + rain) | n/a | n/a | n/a | n/a |" in md
+
+
+def test_confirmed_coverage_holds_and_loses():
+    """Stress metric: share of a window with a confirmed incident near the event (state holds until the next row)."""
+    from evaluation.compare_v2 import confirmed_coverage
+    row = lambda t, inc, st, conf, s: {"t": t, "incident_id": inc, "status": st, "confirmed": conf, "position_m": s}  # noqa
+    rows = [row(0, "I1", "new", "1", 100.0), row(50, "I1", "update", "0", 100.0),   # unconfirmed (suppressed) at 50
+            row(70, "I1", "update", "1", 100.0), row(80, "I1", "closed", "1", 100.0),
+            row(80, "I2", "new", "1", 300.0), row(99, "I2", "closed", "1", 300.0)]   # far away: does not count
+    cov = confirmed_coverage(rows, 100.0, 0.0, 99.5, 320.0, 50.0)
+    assert abs(cov - 0.6) < 1e-9               # [0, 50) and [70, 80): 60 s of the 100 s window
+    assert confirmed_coverage(rows[:1], 100.0, 0.0, 10.0, 320.0, 50.0) == 1.0   # open, never closed
+    assert confirmed_coverage([], 100.0, 0.0, 10.0, 320.0, 50.0) == 0.0

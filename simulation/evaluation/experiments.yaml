@@ -44,6 +44,21 @@ inline_scenarios:
   rain_only_30min:
     duration: 1800
     events: [{id: rain, type: rain, start: 0, duration: 1800, strength: 1.0}]
+  # Stress (Phase 4b, added before any v2 evaluation run): storm_30min + a stationary cutter at one spot for 3 min
+  # from minute 10 - does the own-baseline peak test (v2) lose a long stationary intrusion? DJ positions (the
+  # rectangle maps them by arc length, so they stay at a node / midway): sim_05 at s = 91.94, midway to sim_06 105.08.
+  storm_stationary_cutter_node:
+    duration: 1800
+    events:
+      - {id: wind, type: wind, start: 0, duration: 1800, strength: 1.0}
+      - {id: rain, type: rain, start: 0, duration: 1800, strength: 1.0}
+      - {id: cutter, type: climbing_cutting, start: 600, duration: 180, fence_s: 91.94}
+  storm_stationary_cutter_midway:
+    duration: 1800
+    events:
+      - {id: wind, type: wind, start: 0, duration: 1800, strength: 1.0}
+      - {id: rain, type: rain, start: 0, duration: 1800, strength: 1.0}
+      - {id: cutter, type: climbing_cutting, start: 600, duration: 180, fence_s: 105.08}
 
 experiments:
   E1:
@@ -54,11 +69,15 @@ experiments:
   E2:
     title: Weather false alarms (30 simulated minutes per run)
     scenarios: [quiet_30min, storm_30min, wind_only_30min, rain_only_30min]
+    # run with the experiment, but kept out of its "no intruder" false-alarm tables/figures; reported in the
+    # v1 vs v2 comparison (evaluation/compare_v2.py): detection, confirmation delay, confirmation held after 60 s
+    stress_scenarios: [storm_stationary_cutter_node, storm_stationary_cutter_midway]
   E2N:
     title: Weather false alarms, non-uniform weather (travelling gusts, shelter, patchy rain)
     # same scenarios and seeds as E2; only the simulated weather changes (sim_overrides may touch the simulation
     # only, never the correlator or the node classifier). Values = config.yaml signal.environment.nonuniform.
     scenarios: [quiet_30min, storm_30min, wind_only_30min, rain_only_30min]
+    stress_scenarios: [storm_stationary_cutter_node, storm_stationary_cutter_midway]
     sim_overrides:
       signal:
         environment:

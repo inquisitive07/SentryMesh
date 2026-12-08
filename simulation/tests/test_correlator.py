@@ -193,6 +193,76 @@ def test_local_peak_during_storm_is_still_raised():
     assert pub[-1]["class"] == "climbing_cutting"
 
 
+# --- config v2 (Phase 4b): own-baseline peak test + class consistency in weather -------------------
+def v2_cfg(**weather):
+    """CFG (config.yaml, which carries v2) with the two v2 switches set explicitly; v2_cfg(off) = v1 behaviour."""
+    cfg = copy.deepcopy(CFG)
+    cfg["correlator"]["weather"].update({"baseline_window_s": 60.0, "consistency_share": 0.7})
+    cfg["correlator"]["weather"].update(weather)
+    return cfg
+
+
+V1 = v2_cfg(baseline_window_s=None, consistency_share=None)
+
+
+def test_v1_config_keeps_v2_switches_off():
+    import hashlib
+    frozen = SIM_DIR / "evaluation" / "frozen_config.yaml"
+    assert hashlib.sha256(frozen.read_bytes()).hexdigest()[:12] == "45525c7a0a79"   # v1 untouched
+    v1 = yaml.safe_load(open(frozen, encoding="utf-8"))["correlator"]["weather"]
+    assert "baseline_window_s" not in v1 and "consistency_share" not in v1
+    f = Feed(rect_cfg(yaml.safe_load(open(frozen, encoding="utf-8"))))
+    assert f.cor.consistency_share is None and f.cor.weather.baseline_window is None
+    v2 = yaml.safe_load(open(SIM_DIR / "evaluation" / "frozen_config_v2.yaml", encoding="utf-8"))
+    assert v2["correlator"]["weather"]["consistency_share"] == 0.7
+    assert v2["correlator"]["weather"]["baseline_window_s"] == 60.0
+
+
+def test_exposed_node_is_a_peak_in_v1_but_not_over_its_own_baseline():
+    """A node that is always 8 dB louder in the storm (exposed) passes v1's local-peak test; v2 compares rises."""
+    exposed = {"sim_05": (14.0, "normal_noise", None)}
+    for cfg, expect in ((V1, True), (v2_cfg(), False)):
+        f = Feed(cfg)
+        for _ in range(60):
+            storm_tick(f, extra=exposed)
+            f.step()
+        assert f.cor.weather.active
+        assert f.cor.weather.is_local_peak("sim_05", f.t - 0.5) is expect
+
+
+@pytest.mark.parametrize("cfg", [V1, v2_cfg()], ids=["v1", "v2"])
+def test_intruder_in_storm_is_confirmed_in_v1_and_v2(cfg):
+    """Sudden rise at one node with one consistent class: still raised and confirmed with the v2 switches on."""
+    f = Feed(cfg)
+    for k in range(40):
+        peak = {"sim_05": (24.0, "climbing_cutting", 0.92)} if k >= 20 else None
+        storm_tick(f, extra=peak)
+        if k in (20, 27):
+            f.alert("sim_05", "climbing_cutting", 0.9)
+        f.step()
+    pub = f.published()
+    assert pub and pub[-1]["confirmed"] and pub[-1]["class"] == "climbing_cutting"
+
+
+def test_scattered_classes_in_weather_are_not_confirmed_with_consistency():
+    """A loud node in a storm whose class keeps changing (weather misclassification) confirms in v1 (repeat rule:
+    confident alerts of any class) but not with consistency_share: no class holds 70% of the class score."""
+    classes = ["vehicle", "digging", "walk_run", "climbing_cutting"]
+    for cfg, expect in ((V1, True), (v2_cfg(baseline_window_s=None), False)):
+        f = Feed(cfg)
+        for k in range(40):
+            c = classes[(k // 2) % 4]
+            storm_tick(f, extra={"sim_05": (24.0, c, 0.8)} if k >= 20 else None)
+            if k >= 20 and k % 3 == 0:
+                f.alert("sim_05", c, 0.8)
+            f.step()
+        f.finish()
+        assert f.cor.weather.active
+        assert any(e["msg"]["confirmed"] for e in f.out) is expect
+        if not expect:
+            assert any(m["suppressed_reason"] == "environmental (weather)" for m in f.published())
+
+
 # --- node failure / coverage gap ------------------------------------------------------------------
 def test_track_survives_offline_node_with_coverage_gap_flag():
     f = Feed()

@@ -3,15 +3,19 @@
 - Phase 1: done (2026-12-04) | Phase 2: done (2026-12-04) | Phase 3: done (2026-12-04; follow-up 2026-12-08: real site,
   multi-site config, viewer fixes/performance/UX) | Phase 4: done 2026-12-08 (+ follow-up: two-way detection,
   per-scenario FA, E3R placement check, key_results.md; additions: E2N non-uniform weather, node_01 telemetry,
-  live test steps; 9200 runs) | Phase 5: not started
+  live test steps; 9200 runs) | Phase 4b (correlator config v2): tuned + frozen 2026-12-08, evaluation on seeds
+  101-150 pending (user runs it) | Phase 5: not started
 
 ## How to run (current)
 From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simulation\requirements.txt` (once).
-- Tests: `cd simulation && python -m pytest -q` (59 tests: 12 sim + 17 correlator + 9 geo/serve/sites + 21 evaluation)
+- Tests: `cd simulation && python -m pytest -q` (68 tests: 12 sim + 22 correlator + 9 geo/serve/sites + 25 evaluation)
 - Evaluation: `python -m evaluation.run_all [--quick] [--only E1,E2] [--force] [--rescore] [--report-only] [--workers N]`
   (quick ~3.5 min; full 9200 runs ~1 h with 4 workers (E2N alone 400 runs ~15 min); resumable; `--rescore` = re-score
   saved logs with the current metrics, ~5 min) -> `evaluation/results/summary.md`, `key_results.md` (one page),
   `E*/results.csv`, `E*/events_results.csv` (per event), `figures/`. `--only` limits simulation; the report is always complete
+- Config v2: `python -m evaluation.run_all --config v2 [--only ...]` -> `evaluation/results_v2/` (own report; v1 vs v2
+  table appended to both folders' summary.md/key_results.md and `results_v2/v1_vs_v2.md`; refresh v1's with
+  `python -m evaluation.run_all --report-only`). Tuning harness: `python -m evaluation.tune_v2 build|eval` (seeds 1-20)
 - Live test with the real node: `LIVE_TEST.md`; then `python -m correlator.live_summary runs\live_<timestamp>`
 - Offline backup view: `python -m evaluation.replay_view runs\<run>` -> `<run>\replay.html` (`#t=60&play`)
 - Sites: `python -m sim.sites --list`; `python -m sim.sites <lat> <lon>` -> which site the point is in
@@ -40,14 +44,13 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
 - `correlator/*.py`: nodes, messages, weather, tracking, engine (Correlator), output, run (live), replay, score,
   live_summary (report of a live session: per-node messages, node_01 telemetry/alerts/incidents)
 - `LIVE_TEST.md`: steps for the live test (real node_01 bridge + sim.serve + correlator.run) and what to report
-- `viewer/`: Vite + plain JS + CesiumJS + mqtt.js. `src/main.js` (wiring, run clearing, camera presets/limits/keys,
-  site click), `render.js` (render-on-demand Animator), `scene.js` (terrain, tiles, perf/sharpness settings),
-  `site.js` (layout geometry, fencePath, fence, gate, other sites, cameras, labelStyle, insidePolygon), `nodes.js`
-  (posts, states at 4 Hz, pulses, coverage gaps), `actors.js`, `incidents.js` (markers, fence-following trails,
-  arrows), `weather.js`, `ui.js` (top bar, scenario panel, collapsible panels, legend, notice), `style.css`;
-  `scripts/copy-cesium.mjs`; `.env.example` (committed), `.env.local` (token, gitignored)
+- `viewer/`: Vite + plain JS + CesiumJS + mqtt.js (`src/`: main, render, scene, site, nodes, actors, incidents, weather,
+  ui, style.css); `scripts/copy-cesium.mjs`; `.env.example` (committed), `.env.local` (token, gitignored)
 - `evaluation/experiments.yaml`: seeds (tuning 1-20, evaluation 101-150), match rule, sites, inline 30-min scenarios, E1-E6
-- `evaluation/frozen_config.yaml`: frozen copy of config.yaml used by every evaluation run (its sha is in each result)
+- `evaluation/frozen_config.yaml`: v1 frozen config (45525c7a0a79), used by every v1 evaluation run (sha in each result)
+- `evaluation/frozen_config_v2.yaml`: v2 (3f3f8636504f) = v1 + `correlator.weather.baseline_window_s/consistency_share`
+- `evaluation/tune_v2.py`: v2 tuning harness (seeds 1-20; caches sims in `results_tuning_v2/`, gitignored);
+  `tuning_v2.md`: tuning record; `compare_v2.py`: v1 vs v2 table (called by report.py)
 - `evaluation/runner.py`: site config (rectangle mapping), scenario remap, sweep settings, one job -> run folder + result.json
 - `evaluation/metrics.py`: alarm/event matching, detection, false alarms, latency, loc error; `stats.py`: mean + 95% t-CI
 - `evaluation/run_all.py`: batch CLI (multiprocessing, resumable); `report.py`: results.csv, summary.md, figures
@@ -77,57 +80,59 @@ Phase 3 live check 2026-12-08: viewer OK on the real site (commit 304d237); 30 f
 Phases 1-2 (unchanged): confusion 0.80 diagonal (never tuned up); telemetry uses no RNG; messages.csv = replay input;
 correlator pure logic with time passed in; `confirmed` = alarm (neighbour rule and not weather-suppressed); design
 params tuned on sim runs only (level_margin 4.5 dB, track timeout 30 s, level_join 1 spacing, source_agree 3).
-Phase 3:
-- Geo: flat-earth ENU in `sim/geo.py`; the viewer does no projection maths: sim.serve publishes lat/lon (layout,
-  truth) and the correlator adds `lat`, `lon`, `uncertainty_m` to incidents.
-- Viewer gets everything over MQTT (retained layout/state) -> one source of truth (config.yaml), no duplicated config.
-- sim.serve runs an endless empty "idle" scenario between runs (nodes keep heartbeats/telemetry); each scenario run
-  writes a normal run folder; node clients persist across runs (PersistentPublisher).
-- Correlator live: unconfirmed emissions go to `system/watch` (CSV unchanged); `system/weather` retained flag.
-  New correlator session when sim/state announces a new scenario run (found live: a new walker linked to the previous
-  run's climb track, inheriting its class/velocity and breaking gap prediction). Only the run boundary is used, never
-  truth; `--no-session-reset` disables it.
-- Uncertainty radius: spacing/2 with one localising node, spacing/4 with several; grows while predicting.
-Follow-up (2026-12-08):
-- Sites: `geo.sites` + `geo.active_site` (DJ Hostel; industry/RVCE `corners: null`). Corners put counter-clockwise
-  (positive offsets inside); origin = first CCW corner (DJ: SW, s = 0); gate by side. Only the active site is simulated.
-- Scenarios scaled by 210.2/320 and kept on the same named side / same node relation (climb moved to s = 86 so it
-  stays on the short east side); waypoints recomputed with `fence_offset_point`. node_01 at s = 26.3 (sim_02/03 midway).
-- Correlator unit tests use a fixed rectangle (`tests/geometry.py`) so their hand-computed numbers do not depend on
-  the deployment site; scenario tests use the real config. Climb loc-error test = half the real spacing (13.1 m).
-- Viewer: heights = terrain + median (tiles - terrain) offset; render-on-demand (`render.js` Animator, telemetry
-  batched 4 Hz, colours set on change, tiles SSE 24 / 256 MB cache); node offline = status topic or sim/truth;
-  map click = ray vs plane at site height; render errors restart the loop; Cesium assets via `scripts/copy-cesium.mjs`.
+Phase 3 (+ follow-up): flat-earth ENU in `sim/geo.py`, sim.serve/correlator publish lat/lon (viewer does no
+projection maths); viewer gets everything over MQTT (retained layout/state, single source = config.yaml); sim.serve
+runs an endless idle scenario between runs; correlator starts a new session at each new sim run (run boundary only,
+never truth; `--no-session-reset`); uncertainty radius spacing/2 (one node), /4 (several), grows while predicting.
+Sites: `geo.sites` + `geo.active_site` (DJ Hostel), corners CCW, origin first CCW corner (SW), gate by side; scenarios
+scaled by 210.2/320 on the same named side; node_01 at s = 26.3. Correlator unit tests use a fixed rectangle
+(`tests/geometry.py`). Viewer: heights = terrain + median tiles offset; render-on-demand; tiles SSE 24 / 256 MB.
 
 Phase 4 (2026-12-08):
 - Evaluation is headless and in memory: sim -> messages -> `run_correlator` twice (alerts only; alerts+telemetry), no
   MQTT, fixed start time (reproducible). Three modes scored with one rule set (`evaluation/metrics.py`).
-- Matching: alarm row matches an intrusion active within the last 5 s (= incident window) and within 2 x the site's
-  BASELINE 8-node spacing along the fence; fixed per site so sparse layouts in E3 are not scored more leniently.
-  Raw alarm = each alert at its node; correlated alarm = each ever-confirmed incident (WATCH-or-confirmed view also
-  counts unconfirmed, non-suppressed rows). Two SCORING bugs found and fixed (no correlator bug found):
-  (1) closing rows (old position, 5 s after the evidence) are ignored; (2) carry-over: an incident open before an
-  event starts at the same spot is credited only if the sensors produced evidence of that event (ground-truth
-  attributed alert, or telemetry class vote >= 0.5 for alerts+telemetry modes) or it is still open, not predicted,
-  > 5 s after the event start. A first version without the evidence clause under-counted (walker alerts that join
-  the open climb incident are real detections). Predicted rows are not used for localisation error.
+- Matching: alarm row matches an intrusion active within the last 5 s and within 2 x the site's BASELINE 8-node
+  spacing (fixed per site). Raw alarm = each alert; correlated alarm = each ever-confirmed incident (WATCH view also
+  counts unconfirmed, non-suppressed rows). Scoring fixes: closing rows ignored; carry-over credit only with sensor
+  evidence of the new event or still open (not predicted) > 5 s after its start. No correlator bug found.
 - E3R (follow-up): E3 with the node layout shifted by a random fraction of a spacing per seed (`node_count_random_phase`,
   own RNG) instead of moving the events: same relative randomisation, keeps the gate/camera meaning of scenarios.
 - Aggregation per seed first (pooling scenarios in E3-E5), then mean ± 95% Student-t CI over seeds.
 - Rectangle site: scenarios, gate, cameras, node offset mapped by relative arc length, same distance from the fence.
-- E2N weather model (`signal.environment.nonuniform`, off by default, all CAL): gusts = the shared gust process
-  delayed by a front crossing the site at 5 m/s (random direction), per-node shelter (3 dB, mean power 1), patchy
-  rain (80 m cells, ±50%, drifting 2 m/s). Same total energy as uniform, own RNG stream: with it off the sim is
-  bit-identical (checked against the stored E2 runs). Turned on per experiment via `sim_overrides` (only `signal`
-  allowed, never correlator/classifier); results then carry config_sha `<frozen sha>+<overrides hash>`.
+- E2N weather model (`signal.environment.nonuniform`, off by default, all CAL): front 5 m/s (random direction),
+  shelter 3 dB, rain patches 80 m ±50% drifting 2 m/s; same total energy, own RNG (off = bit-identical sim).
+  Experiments may override only `signal` (`sim_overrides`); config_sha then `<frozen sha>+<overrides hash>`.
 - Provenance: `-dirty` only for changes in sim/, correlator/, scenarios/, evaluation/ code/yaml; results folders, run
   logs, caches and evaluation .md are excluded (they change during a run).
-- node_01 telemetry (bridge): aud_level = mic RMS dBFS, noise_floor = mic calibration RMS dBFS, vib_level = piezo dB
-  over its own calibration RMS + the same floor, so excess = rise over each channel's own quiet level (the correlator
-  and viewer only use level - noise_floor). Quiet windows: normal_noise, top_conf null (like an idle sim node).
+- node_01 telemetry (bridge): excess = rise over each channel's own calibration RMS; quiet windows = normal_noise.
 - Real node_01 dropped from evaluation (not simulated). E5 failures: random nodes, random time 5-40 s, own RNG.
 - Run logs gzipped (events, ticks, alerts, incidents) in `evaluation/results/E*/runs/` (~0.5 GB, gitignored);
   summary.md, results.csv and figures are committed.
+
+## Phase 4b: correlator config v2 (weather rejection robust to non-uniform weather)
+v1 (`frozen_config.yaml`, 45525c7a0a79) and its results are unchanged. Diagnosis (tuning seeds, v1): the ENVIRONMENTAL
+flag is on ~100% of each storm; false alarms are evidence passing the local-peak exception (exposed / gust-hit node),
+confirmed by the neighbour rule with SCATTERED classes. Candidates considered (written before tuning): (A) per-node
+baseline peak test, (B) class consistency in weather, (C) temporal co-movement (not built: needs lag handling for
+travelling gusts, harder to explain). Objective/constraints were pre-declared before scoring: see `evaluation/tuning_v2.md`.
+- v2 = A + B (config switches; absent/null = v1, checked: v1 replays bit-identically in the tuning harness):
+  (A) `weather.baseline_window_s: 60`: local-peak test on each node's rise over its own 60 s median excess
+  (`WeatherMonitor.peak_levels`). (B) `weather.consistency_share: 0.7`: if any of a track's class evidence arrived in
+  an environmental period (`Evidence.env`), confirmation counts only the fused class, which must hold >= 70% of the
+  class score (`Correlator._consistent`).
+- Tuning (seeds 1-20; uniform + T1/T2 weather, not E2N's constants): storm FA/h objective 2.92 (v1) -> 0.43 (v2);
+  B alone 0.92, A alone 1.52. No constraint bound for any candidate (E1/guard identical to v1 on the tuning set).
+  Share 0.8 tied (0.42); 0.7 taken as less strict. config.yaml (live) carries the v2 keys too.
+- Known v2 risks (to check in the evaluation): a stationary intruder louder than the weather for > ~30 s raises its
+  own baseline (A); an intruder in weather whose node keeps changing class is not confirmed (B).
+- Stress (added before any v2 evaluation run, no retuning): `storm_stationary_cutter_node` / `_midway` (storm_30min +
+  climbing_cutting 600-780 s at sim_05 / midway to sim_06) as E2/E2N `stress_scenarios` (run, but kept out of the
+  no-intruder FA tables). compare_v2: detection, delay, confirmed share of [start+60 s, end], lost if < 90%.
+  Smoke on tuning seed 1 only: v2 missed the rect midway cutter (v1 confirmed at 45.5 s): watch this in evaluation.
+- Existing guard (`storm_with_intruder`): a 30 s climbing_cutting at s = 86 (6 m from sim_05), not a long stationary one.
+- Evaluation (user runs, `--workers 4`): v1 stress runs `--only E2,E2N` (finished v1 runs are skipped), v2
+  `--config v2 --only E1,E2,E2N,E5,E6,E3R`, rescore, then `--report-only` (v1 report + comparison).
+  Step 5 (after results): write v2's costs honestly into the summary/key_results text (table is auto-generated).
 
 ## Known issues / TODO
 - Small site: vehicle_at_gate false confirmed incidents on the far side (1.22/run, E1); storm_with_intruder 0.08/run.

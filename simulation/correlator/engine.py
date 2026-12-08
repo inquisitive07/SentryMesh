@@ -38,6 +38,7 @@ class Evidence:
     excess_db: float | None   # telemetry level over the node's floor
     verified: bool = False
     suppressed: bool = False  # inside an environmental period and not a local peak
+    env: bool = False         # arrived during an environmental period
 
     @property
     def votes(self) -> bool:
@@ -92,6 +93,8 @@ class Correlator:
         self.min_nodes = int(cf["min_nodes"])
         self.repeat_alerts = int(cf["repeat_alerts"])
         self.repeat_min_conf = float(cf["repeat_min_conf"])
+        cs = c["weather"].get("consistency_share")   # config v2 (Phase 4b); absent/null = v1
+        self.consistency_share = None if cs is None else float(cs)
         self.gap_hold = float(c["gap"]["hold_s"])
         out = c["output"]
         self.update_interval = float(out["update_min_interval_s"])
@@ -198,6 +201,7 @@ class Correlator:
                 return None
             ev = Evidence(t, tel.node_id, s, "telemetry", tel.top_class if votes else None,
                           tel.top_conf or 0.0, tel.excess_db)
+        ev.env = self.weather.active
         if self.weather.active and not self.weather.is_local_peak(ev.node_id, t, ev.conf if ev.kind == "alert" else None):
             ev.suppressed = True
         return ev
@@ -307,10 +311,29 @@ class Correlator:
                 strong[e.node_id] += 1
         return any(v >= self.repeat_alerts for v in strong.values())
 
+    def _consistent(self, inc_evs: list[Evidence], track_evs: list[Evidence]) -> tuple[list, list]:
+        """Class consistency in weather (config v2, `weather.consistency_share`): if any of the track's class
+        evidence came in during an environmental period, only evidence of the fused class counts for confirmation,
+        and that class must hold >= consistency_share of the class score (same weights as _fuse). Weather is heard
+        as scattered classes; an intruder as one class."""
+        if self.consistency_share is None or not any(e.env and e.votes for e in track_evs):
+            return inc_evs, track_evs
+        score = defaultdict(float)
+        for e in track_evs:
+            if e.votes:
+                score[e.cls] += e.conf * (1.0 if e.kind == "alert" else self.tel_vote_w)
+        if not score:
+            return inc_evs, track_evs
+        cls = max(score, key=score.get)
+        if score[cls] < self.consistency_share * sum(score.values()):
+            return [], []
+        return [e for e in inc_evs if e.cls == cls], [e for e in track_evs if e.cls == cls]
+
     def state(self, inc: Incident) -> dict:
         tevs = self._track_evidence(inc)
         raw_ok = self._rule(inc.evidence, tevs)
-        ok = self._rule([e for e in inc.evidence if not e.suppressed], [e for e in tevs if not e.suppressed])
+        ok = self._rule(*self._consistent([e for e in inc.evidence if not e.suppressed],
+                                          [e for e in tevs if not e.suppressed]))
         verified_by = sorted({e.node_id for e in inc.evidence if e.kind == "alert" and e.verified})
         x, y = self.nodes.xy(inc.position)
         ll = self.nodes.world.latlon(x, y)

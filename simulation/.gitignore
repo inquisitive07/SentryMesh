@@ -6,3 +6,7 @@ evaluation/results/*/runs/
 evaluation/results_quick/
 evaluation/results_tuning/
 
+evaluation/results_tuning_v2/
+evaluation/results_v2/*/runs/
+evaluation/results_v2_quick/
+evaluation/results_v2_tuning/

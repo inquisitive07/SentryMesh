@@ -184,6 +184,11 @@ correlator:
     source_agree_nodes: 3    # NOT weather if this many raised nodes report the same non-noise class with
     source_min_conf: 0.0     # conf >= this (a loud vehicle raises many nodes but is heard as a vehicle; storm
                              # misclassifications are scattered over 4 classes: 3 alike on ~0.1% of ticks)
+    # Config v2 (= evaluation/frozen_config_v2.yaml) (Phase 4b, tuned on seeds 1-20 with tuning weather T1/T2 + uniform; evaluation/tune_v2.py):
+    baseline_window_s: 60.0  # local-peak test uses each node's rise over its OWN rolling baseline (median excess over
+                             # this window), so a permanently exposed node does not stand out; null = v1 (absolute)
+    consistency_share: 0.7   # in weather, an incident confirms only on evidence of its fused class, and that class
+                             # must hold >= this share of the class score (weather = scattered classes); null = v1
   gap:
     hold_s: 60.0             # a track heading into an offline node's stretch is kept alive by prediction this long
   output:
