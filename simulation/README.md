@@ -24,23 +24,27 @@ The backend marks a node offline after 30 s without a heartbeat; heartbeats are 
 At the end of a run every node publishes `offline`.
 
 ## Scenarios (`scenarios/*.yaml`)
+Positions are for the active site, DJ Hostel (210 m fence, s = 0 at the SW corner, counter-clockwise: south side
+0-63, SE diagonal 63-78, east 78-98, north 98-173, west 173-210 m; gate mid-south at s = 31.6).
+
 | name | what happens | expect |
 |---|---|---|
-| `intruder_walk_along_fence` | walker inside fence, s = 10 -> 150 m | sim_02, 03, 04, 05 alert in sequence |
-| `intruder_climb_at_one_point` | approach, climb at s = 150 m for 30 s | mostly sim_05, some sim_06; verified (NE camera) |
+| `intruder_walk_along_fence` | walker inside fence, s = 6.6 -> 95 m | sim_02, 03, 04, 05 alert in sequence |
+| `intruder_climb_at_one_point` | approach, climb at s = 86 m (east side) for 30 s | mostly sim_05, some sim_04; verified (NE camera) |
 | `vehicle_at_gate` | vehicle drives to the gate, idles 40 s | sim_02/03 (and 04) `vehicle`; verified at the gate |
-| `digging_near_post` | digging 8 m from sim_07 for 90 s | sim_07 `digging`, unverified (no camera) |
+| `digging_near_post` | digging 5 m from sim_07 (north side) for 90 s | sim_07 `digging`, unverified (no camera) |
 | `storm_wind_rain` | wind + rain, no intruder | many detections, few or no alerts |
 | `cctv_down_then_intruder` | climb at gate seen, all CCTV down at 30 s, climb again | verified true, then false |
-| `node_failure_during_intrusion` | walker s = 100 -> 270 m, sim_06 dies at 40 s | sim_06 offline, gap in alerts |
+| `node_failure_during_intrusion` | walker s = 65.7 -> 177.4 m, sim_06 dies at 40 s | sim_06 offline, gap in alerts |
 | `quiet_baseline` | nothing | no alerts |
-| `storm_with_intruder` | storm as above + climb at s = 150 m during the rain | intruder still confirmed |
+| `storm_with_intruder` | storm as above + climb at s = 86 m during the rain | intruder still confirmed |
 
 Run any: `python -m sim.run --scenario <name> [--speed 2] [--no-mqtt] [--seed 1]`.
 A scenario can also set `node_failures`, `cctv_outages` and `config_overrides` (deep-merged into config.yaml).
 
 ## Model (all constants in `config.yaml`; "CAL" = to be calibrated from field recordings)
-- World: closed polyline perimeter (default 100 x 60 m, gate mid-south), nodes evenly spaced by count or spacing.
+- World: closed polyline perimeter (the active site's fence; fallback 100 x 60 m rectangle), gate by arc length or
+  by side, nodes evenly spaced by count or spacing.
 - Signal, per node and channel (vibration, acoustic): `source x A(d) + noise`, `A(d) = (d0/max(d,d0))^n * exp(-alpha d)`.
   Per-node noise floor; wind/rain add shared, gusty noise to every node. SNR in dB vs. the node's nominal floor.
 - Node, every 0.5 s: detect if SNR > threshold on either channel; class drawn from the confusion matrix row of the
@@ -91,9 +95,10 @@ Options: `--alerts-only` (ignore telemetry), `--config` (correlator parameters; 
 Shows the simulation and the correlator live in 3D at the configured site. It adds no detection logic.
 
 ### Setup (once)
-1. Site location: `config.yaml` -> `geo:`. Either `anchor {lat, lon, heading_deg}` for the default rectangle
-   (perimeter point 0 at lat/lon, heading = compass bearing of the first fence side), or `perimeter_latlon`
-   (ordered [lat, lon] corners; replaces the rectangle). The values shipped are PLACEHOLDERS marked FILL IN.
+1. Sites: `config.yaml` -> `geo.sites`: a list of `{id, name, corners: [[lat, lon], ...], gate: {side}}`
+   (corners in either winding; `null` = not surveyed yet). `geo.active_site` is the one the simulation runs on
+   (DJ Hostel; scenarios are written for it). The viewer draws every site with corners (others dashed purple).
+   Which site is a point in? `python -m sim.sites <lat> <lon>` (or click the map); `python -m sim.sites --list`.
 2. Cesium token: create a free token at https://ion.cesium.com/tokens, then in `simulation\viewer`:
    `copy .env.example .env.local` and put it in `VITE_CESIUM_ION_TOKEN=`. `.env.local` is gitignored: never commit it.
 3. `cd simulation\viewer && npm install` (also copies Cesium's static files into `public\cesium`).
@@ -109,7 +114,7 @@ Shows the simulation and the correlator live in 3D at the configured site. It ad
 | 6 | `cd simulation\viewer && npm run dev` | 3D view http://localhost:5174 |
 
 Or run `simulation\start_demo.bat`, which opens all six windows. Optionally, also start node_01's bridge (`ml/live_mic_bridge.py`).
-Click a scenario in the viewer (seed box next to Stop). The dashboard shows the same sim alerts at the same time.
+Pick a scenario in the viewer and press Start (double-click starts directly; seed box below). The dashboard shows the same sim alerts at the same time.
 
 ### What you see
 - Fence (wall) and gate, nodes as posts with a glow: green quiet, yellow raised level (telemetry), red alerting,
@@ -121,13 +126,20 @@ Click a scenario in the viewer (seed box next to Stop). The dashboard shows the 
   SUPPRESSED when weather-suppressed. Offline node: coverage-gap highlight on its stretch (red while a track is
   predicted through it). Rain particles follow the simulated weather; the "WEATHER - SUPPRESSED" banner follows the
   correlator's environmental flag.
-- Overlay: scenario buttons, conditions (simulated weather, correlator state, CCTV), node list, incident feed,
-  camera presets (overview, gate, follow intruder), day/night, and a permanent "SIMULATION (node_01 = real)" label.
+- Overlay: top bar (SIMULATION, site, running scenario + timer, MQTT), scenario list with Start/Stop, conditions,
+  node list, incident feed, legend (all panels collapse; remembered per browser), day/night, click-to-check site.
+  A new run or Stop clears trails, markers, pulses, actors and the feed.
+- Camera: keys `1` Overview (fits the whole fence), `2` Gate, `3` Follow intruder, `4`/`R` Reset (north-up).
+  Zoom and tilt are limited so you cannot get lost; panning far away flies back to the overview.
 
 ### Scene and options
 - `auto` (default): Google Photorealistic 3D Tiles if the token can use them, else Cesium OSM Buildings + ion imagery.
   Force the fallback with `?scene=fallback` or `VITE_SCENE=fallback`. With no token: OpenStreetMap imagery, flat ground.
-- `?rain=0` turns rain particles off (slow GPUs). Broker URL: `VITE_MQTT_URL` (default `ws://127.0.0.1:9001`).
+- `?rain=0` turns rain particles off (slow GPUs). `?debug=1` shows the FPS counter (and `window.sentrymesh`).
+  Broker URL: `VITE_MQTT_URL` (default `ws://127.0.0.1:9001`).
+- Performance: renders on demand (only while something moves or changes), no shadows, coarser 3D-tile detail and a
+  256 MB tile cache, light rain. Sharpness: native resolution (devicePixelRatio, max 2) + FXAA, 2x-rasterised labels;
+  node/camera/actor names hide when zoomed out.
 
 ### Topics used by the 3D view (SIMULATION topics are viewer-only; the backend ignores them)
 | topic | from | content |

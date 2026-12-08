@@ -1,6 +1,8 @@
 // Cesium viewer + scene: World Terrain; Google Photorealistic 3D Tiles if the ion token can use them,
 // else Cesium OSM Buildings + ion imagery (automatic fallback). Without any token: OpenStreetMap imagery,
 // flat terrain. Attributions stay visible (Cesium credit container is never hidden).
+// Performance (integrated GPUs): render on demand (see render.js), no shadows, coarser 3D-tile detail, capped tile
+// cache. Sharpness: native resolution (devicePixelRatio, capped at 2) + FXAA. ?debug=1 shows the FPS counter.
 import * as Cesium from "cesium";
 
 export async function createScene(containerId) {
@@ -38,7 +40,16 @@ export async function createScene(containerId) {
     selectionIndicator: false,
     shouldAnimate: true,
     showRenderLoopErrors: false,
+    shadows: false,
+    terrainShadows: Cesium.ShadowMode.DISABLED,
+    requestRenderMode: true, // draw only on change (camera, tiles, data) or while something animates
+    maximumRenderTimeChange: 1.0, // plus a slow refresh as the (real-time) clock advances: lighting stays right
   });
+  const params = new URLSearchParams(location.search);
+  viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 2);
+  viewer.scene.debugShowFramesPerSecond = params.get("debug") === "1";
+  viewer.scene.globe.maximumScreenSpaceError = 3; // default 2: slightly coarser terrain/imagery, far fewer tiles
+  viewer.scene.globe.tileCacheSize = 200;
   // A demo must not freeze on one bad frame: log the error and restart the render loop.
   viewer.scene.renderError.addEventListener((_scene, err) => {
     console.error("render error (render loop restarted)", err);
@@ -47,11 +58,12 @@ export async function createScene(containerId) {
   viewer.scene.globe.depthTestAgainstTerrain = true;
   viewer.scene.postProcessStages.fxaa.enabled = true;
 
-  const want = (new URLSearchParams(location.search).get("scene") || import.meta.env.VITE_SCENE || "auto").toLowerCase();
+  const tileOpts = { maximumScreenSpaceError: 24, cacheBytes: 256 * 1024 * 1024, maximumCacheOverflowBytes: 128 * 1024 * 1024 };
+  const want = (params.get("scene") || import.meta.env.VITE_SCENE || "auto").toLowerCase();
   let mode = "fallback";
   if (token && want !== "fallback") {
     try {
-      const tileset = await Cesium.createGooglePhotorealistic3DTileset({ onlyUsingWithGoogleGeocoder: true });
+      const tileset = await Cesium.createGooglePhotorealistic3DTileset({ onlyUsingWithGoogleGeocoder: true }, { ...tileOpts });
       viewer.scene.primitives.add(tileset);
       viewer.scene.globe.show = false; // the photorealistic tiles include the ground
       mode = "google";
@@ -62,7 +74,7 @@ export async function createScene(containerId) {
   }
   if (mode === "fallback" && token) {
     try {
-      viewer.scene.primitives.add(await Cesium.createOsmBuildingsAsync());
+      viewer.scene.primitives.add(await Cesium.createOsmBuildingsAsync({ ...tileOpts }));
     } catch (e) {
       console.warn("OSM Buildings unavailable", e);
     }

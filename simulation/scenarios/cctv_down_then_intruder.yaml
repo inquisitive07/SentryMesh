@@ -10,9 +10,9 @@ events:
     type: climbing_cutting
     start: 5
     duration: 10
-    fence_s: 45
+    fence_s: 29.6
   - id: climb_unseen
     type: climbing_cutting
     start: 50
     duration: 20
-    fence_s: 45
+    fence_s: 29.6

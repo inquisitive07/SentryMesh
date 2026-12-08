@@ -1,5 +1,6 @@
-"""Correlator tests: synthetic MQTT messages on the default layout (sim_02..sim_09 at s = 20, 60, ..., 300 m,
-node_01 at s = 40 m, spacing 40 m, perimeter 320 m). No broker needed."""
+"""Correlator tests: synthetic MQTT messages on the fixed test rectangle (tests/geometry.py: sim_02..sim_09 at s = 20, 60, ..., 300 m,
+node_01 at s = 40 m, spacing 40 m, perimeter 320 m). Scenario tests at the end use the real config
+(geo.active_site). No broker needed."""
 import copy
 import json
 import sys
@@ -16,8 +17,10 @@ from correlator.engine import REQUIRED_KEYS, Correlator  # noqa: E402
 from correlator.nodes import NodeMap  # noqa: E402
 from correlator.replay import replay  # noqa: E402
 from sim.engine import Simulation, run_headless  # noqa: E402
+from geometry import rect_cfg  # noqa: E402
 
-CFG = yaml.safe_load(open(SIM_DIR / "config.yaml", encoding="utf-8"))
+REAL_CFG = yaml.safe_load(open(SIM_DIR / "config.yaml", encoding="utf-8"))   # scenario runs
+CFG = rect_cfg(REAL_CFG)   # synthetic-message logic tests
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 SIM_NODES = [f"sim_{i:02d}" for i in range(2, 10)]
 
@@ -270,12 +273,12 @@ def _clock_dt(t):
 
 
 def test_sim_telemetry_shape_and_flag():
-    steps = run_headless(CFG, _scenario("intruder_climb_at_one_point"), 1, _clock_dt)
+    steps = run_headless(REAL_CFG, _scenario("intruder_climb_at_one_point"), 1, _clock_dt)
     tel = [json.loads(m["payload"]) for s in steps for m in s.messages if m["topic"].endswith("/telemetry")]
     assert len(tel) == 8 * len(steps)
     assert set(tel[0]) == {"node_id", "timestamp", "vib_level", "aud_level", "noise_floor", "top_class", "top_conf"}
     assert any(d["top_class"] == "climbing_cutting" for d in tel)
-    off = copy.deepcopy(CFG)
+    off = copy.deepcopy(REAL_CFG)
     off["telemetry"]["enabled"] = False
     steps = run_headless(off, _scenario("intruder_climb_at_one_point"), 1, _clock_dt)
     assert not any(m["topic"].endswith("/telemetry") for s in steps for m in s.messages)
@@ -284,7 +287,7 @@ def test_sim_telemetry_shape_and_flag():
 
 def _write_run(tmp_path, name, seed=1):
     import csv
-    sim = Simulation(CFG, _scenario(name), seed)
+    sim = Simulation(REAL_CFG, _scenario(name), seed)
     sim.start(_clock_dt(0))
     with open(tmp_path / "messages.csv", "w", newline="", encoding="utf-8") as fm, \
             open(tmp_path / "events.csv", "w", newline="", encoding="utf-8") as fe, \
@@ -313,4 +316,5 @@ def test_replay_is_deterministic_and_climb_is_one_confirmed_incident(tmp_path):
     assert (tmp_path / "incidents.csv").read_text() == a
     r = score_run(tmp_path)
     assert r["confirmed_incidents"] == 1 and r["false_confirmed_incidents"] == 0
-    assert r["loc_error_mean_m"] < 20   # half a node spacing
+    spacing = NodeMap.from_config(REAL_CFG).spacing
+    assert r["loc_error_mean_m"] < spacing / 2   # half a node spacing

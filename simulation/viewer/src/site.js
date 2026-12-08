@@ -11,6 +11,7 @@ export class Site {
     this.spacing = layout.spacing;
     this.per = layout.perimeter; // [{lat, lon, x, y, s}] corners in order
     this.heightAt = () => 0;
+    this.tileOffset = 0; // photoreal 3D tiles ground minus World Terrain (alignTo3DTiles)
   }
 
   /** Terrain height grid over the site (one batch request), then bilinear lookup. */
@@ -40,7 +41,8 @@ export class Site {
         console.warn("terrain sampling failed; using height 0", e);
       }
     }
-    this.heightAt = (lat, lon) => {
+    this.heightAt = (lat, lon) => this.terrainAt(lat, lon) + this.tileOffset;
+    this.terrainAt = (lat, lon) => {
       const fx = Math.min(Math.max((lon - g.lon0) / g.stepLon, 0), g.nx - 1.001);
       const fy = Math.min(Math.max((lat - g.lat0) / g.stepLat, 0), g.ny - 1.001);
       const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
@@ -48,6 +50,22 @@ export class Site {
       return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
     };
     this.baseHeight = h.reduce((a, b) => a + b, 0) / h.length;
+  }
+
+  /** Google Photorealistic tiles sit at a different height than World Terrain (here several metres higher), which
+   *  buried the fence and trails under the mesh. Sample the tiles at the nodes and fence corners and shift every
+   *  height by the MEDIAN difference (robust to the odd tree or roof over a sample point). Returns the offset (m). */
+  async alignTo3DTiles(scene) {
+    const pts = this.per.map((p) => [p.lat, p.lon]).concat(this.layout.nodes.map((n) => [n.lat, n.lon]),
+      [[this.layout.gate.lat, this.layout.gate.lon]]);
+    try {
+      const carts = await scene.sampleHeightMostDetailed(pts.map(([lat, lon]) => Cesium.Cartographic.fromDegrees(lon, lat)));
+      const d = carts.map((c, i) => c.height - this.terrainAt(pts[i][0], pts[i][1])).filter(Number.isFinite).sort((a, b) => a - b);
+      if (d.length) this.tileOffset = d[Math.floor(d.length / 2)];
+    } catch (e) {
+      console.warn("3D tiles height sampling failed; keeping World Terrain heights", e);
+    }
+    return this.tileOffset;
   }
 
   pos(lat, lon, dh = 0) {
@@ -86,6 +104,13 @@ export class Site {
     ss.sort((a, b) => a - b);
     for (const s of ss) pts.push(this.pointAt(s));
     return pts;
+  }
+
+  /** Fence points from s0 to s1 along the SHORTER way round (s1 may be behind s0): trails follow the fence. */
+  fencePath(s0, s1, step = 2) {
+    const fwd = this.wrap(s1 - s0);
+    if (fwd <= this.length / 2) return this.fenceLine(s0, s0 + Math.max(fwd, 1e-6), step);
+    return this.fenceLine(s1, s1 + (this.length - fwd), step).reverse();
   }
 
   center() {
@@ -130,50 +155,79 @@ export function drawFence(viewer, site) {
       positions: site.fenceLine(0, site.length, 2).map((p) => site.pos(p.lat, p.lon, FENCE_H)),
       width: 2,
       material: Cesium.Color.fromCssColorString("#e2e8f0").withAlpha(0.9),
+      depthFailMaterial: Cesium.Color.fromCssColorString("#e2e8f0").withAlpha(0.35),
     },
   });
   viewer.entities.add({
     position: site.pos(gate.lat, gate.lon, FENCE_H + 2.2),
-    label: labelStyle("GATE", "#fbbf24"),
+    label: labelStyle("GATE", "#fbbf24", 15, null),
   });
 }
 
-export function labelStyle(text, color = "#f8fafc", size = 13) {
+/** Crisp labels: glyphs rasterised at 2x and drawn at scale 0.5, white-ish text with a dark outline, always on top.
+ *  maxDist: hide the label beyond this camera distance (m) so node/camera names do not pile up when zoomed out;
+ *  null = always shown. */
+export function labelStyle(text, color = "#ffffff", size = 15, maxDist = 1500) {
   return {
     text,
-    font: `600 ${size}px system-ui, sans-serif`,
+    font: `700 ${size * 2}px "Segoe UI", system-ui, sans-serif`,
+    scale: 0.5,
     fillColor: Cesium.Color.fromCssColorString(color),
-    outlineColor: Cesium.Color.fromCssColorString("#0b1120"),
-    outlineWidth: 3,
+    outlineColor: Cesium.Color.fromCssColorString("#020617"),
+    outlineWidth: 6,
     style: Cesium.LabelStyle.FILL_AND_OUTLINE,
     verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
     disableDepthTestDistance: Number.POSITIVE_INFINITY,
-    distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 1500),
-    scaleByDistance: new Cesium.NearFarScalar(80, 1.0, 900, 0.6),
+    distanceDisplayCondition: maxDist ? new Cesium.DistanceDisplayCondition(0, maxDist) : undefined,
+    scaleByDistance: new Cesium.NearFarScalar(60, 1.0, 600, 0.75),
   };
 }
 
+/** Point-in-polygon on lat/lon corners (local east/north plane; fine for a site of a few km). */
+export function insidePolygon(lat, lon, corners) {
+  const c = Math.cos(Cesium.Math.toRadians(corners[0].lat));
+  const x = lon * c, y = lat;
+  let inside = false;
+  for (let i = 0, j = corners.length - 1; i < corners.length; j = i++) {
+    const xi = corners[i].lon * c, yi = corners[i].lat, xj = corners[j].lon * c, yj = corners[j].lat;
+    if ((yi > y) !== (yj > y) && x < xi + ((y - yi) * (xj - xi)) / (yj - yi)) inside = !inside;
+  }
+  return inside;
+}
+
+/** Every configured site with corners (layout.sites). The active site is the full fence drawn above; the others get
+ *  a ground-clamped outline and their name. */
+export function drawSites(viewer, sites) {
+  for (const st of sites || []) {
+    if (st.active || !st.corners?.length) continue;
+    const ring = st.corners.concat([st.corners[0]]);
+    viewer.entities.add({
+      polyline: { positions: ring.map((p) => Cesium.Cartesian3.fromDegrees(p.lon, p.lat)), width: 3, clampToGround: true,
+        material: new Cesium.PolylineDashMaterialProperty({ color: Cesium.Color.fromCssColorString("#a78bfa"), dashLength: 16 }) },
+    });
+    const lat = st.corners.reduce((a, p) => a + p.lat, 0) / st.corners.length;
+    const lon = st.corners.reduce((a, p) => a + p.lon, 0) / st.corners.length;
+    viewer.entities.add({ position: Cesium.Cartesian3.fromDegrees(lon, lat, 30),
+      label: { ...labelStyle(st.name, "#c4b5fd", 15, null), heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND } });
+  }
+}
+
 const CAM_H = 8;
+const CAM_OK = Cesium.Color.fromCssColorString("#38bdf8");
+const CAM_DOWN = Cesium.Color.fromCssColorString("#64748b");
 
 /** CCTV cameras: a mast + housing and a translucent downward view cone covering the camera's zone.
  *  Cones turn grey while the camera is down (state from sentrymesh/sim/truth cctv). */
 export class CameraLayer {
   constructor(viewer, site) {
     this.state = {};
+    this.parts = {};
     this.cams = site.layout.cameras;
-    const ok = Cesium.Color.fromCssColorString("#38bdf8");
-    const down = Cesium.Color.fromCssColorString("#64748b");
     for (const c of this.cams) {
       this.state[c.id] = true;
-      const color = () => (this.state[c.id] ? ok : down);
-      viewer.entities.add({
+      const cone = viewer.entities.add({
         position: site.pos(c.lat, c.lon, CAM_H / 2),
-        cylinder: {
-          length: CAM_H,
-          topRadius: 0.3,
-          bottomRadius: c.radius_m,
-          material: new Cesium.ColorMaterialProperty(new Cesium.CallbackProperty(() => color().withAlpha(this.state[c.id] ? 0.16 : 0.1), false)),
-        },
+        cylinder: { length: CAM_H, topRadius: 0.3, bottomRadius: c.radius_m, material: CAM_OK.withAlpha(0.16) },
       });
       const ring = [];
       for (let k = 0; k <= 64; k++) {
@@ -182,33 +236,34 @@ export class CameraLayer {
         const dLon = (c.radius_m * Math.cos(a)) / (M_PER_DEG_LAT * Math.cos(Cesium.Math.toRadians(c.lat)));
         ring.push(site.pos(c.lat + dLat, c.lon + dLon, 0.25));
       }
-      viewer.entities.add({
-        polyline: {
-          positions: ring,
-          width: 2,
-          material: new Cesium.ColorMaterialProperty(new Cesium.CallbackProperty(() => color().withAlpha(0.8), false)),
-        },
-      });
+      const outline = viewer.entities.add({ polyline: { positions: ring, width: 2, material: CAM_OK.withAlpha(0.8) } });
       viewer.entities.add({
         position: site.pos(c.lat, c.lon, CAM_H / 2),
         cylinder: { length: CAM_H, topRadius: 0.08, bottomRadius: 0.08, material: Cesium.Color.fromCssColorString("#475569") },
       });
-      viewer.entities.add({
+      const head = viewer.entities.add({
         position: site.pos(c.lat, c.lon, CAM_H + 0.25),
-        box: {
-          dimensions: new Cesium.Cartesian3(0.7, 0.4, 0.4),
-          material: new Cesium.ColorMaterialProperty(new Cesium.CallbackProperty(() => color(), false)),
-        },
-        label: {
-          ...labelStyle("", "#38bdf8", 12),
-          text: new Cesium.CallbackProperty(() => `${c.id}${this.state[c.id] ? "" : " (DOWN)"}`, false),
-          pixelOffset: new Cesium.Cartesian2(0, -12),
-        },
+        box: { dimensions: new Cesium.Cartesian3(0.7, 0.4, 0.4), material: CAM_OK },
+        label: { ...labelStyle(c.id, "#7dd3fc", 14, 400), pixelOffset: new Cesium.Cartesian2(0, -12) },
       });
+      this.parts[c.id] = { cone, outline, head };
     }
   }
 
+  /** Returns true if anything changed (the caller then requests a frame). */
   update(cctv) {
-    for (const [id, on] of Object.entries(cctv || {})) this.state[id] = !!on;
+    let changed = false;
+    for (const [id, v] of Object.entries(cctv || {})) {
+      const on = !!v;
+      if (this.state[id] === on || !this.parts[id]) continue;
+      this.state[id] = on;
+      changed = true;
+      const col = on ? CAM_OK : CAM_DOWN, p = this.parts[id];
+      p.cone.cylinder.material = col.withAlpha(on ? 0.16 : 0.1);
+      p.outline.polyline.material = col.withAlpha(0.8);
+      p.head.box.material = col;
+      p.head.label.text = `${id}${on ? "" : " (DOWN)"}`;
+    }
+    return changed;
   }
 }

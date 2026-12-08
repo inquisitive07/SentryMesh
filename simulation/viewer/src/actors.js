@@ -70,7 +70,7 @@ export class ActorLayer {
     const color = Cesium.Color.fromCssColorString(COLORS[ev.type] || "#f97316");
     const add = (spec) => a.entities.push(this.viewer.entities.add(spec));
     const uri = MODEL_URIS[a.kind];
-    const label = { ...labelStyle(`${LABELS[ev.type] || ev.type}`, "#fdba74", 11), pixelOffset: new Cesium.Cartesian2(0, -6) };
+    const label = { ...labelStyle(`${LABELS[ev.type] || ev.type}`, "#fdba74", 14, 250), pixelOffset: new Cesium.Cartesian2(0, -6) };
 
     if (uri) {
       add({ position: new Cesium.CallbackProperty(() => this.groundPos(a), false),
@@ -128,6 +128,17 @@ export class ActorLayer {
       ellipsoid: { radii: new Cesium.Cartesian3(0.13, 0.13, 0.15), material: Cesium.Color.fromCssColorString("#fcd34d") } });
     add({ position: new Cesium.CallbackProperty(() => this.groundPos(a, 2.3 + lift()), false), label });
     return a;
+  }
+
+  /** Actors move and animate (legs, climbing): continuous frames while any is on the map. */
+  isAnimating() {
+    return Object.keys(this.actors).length > 0;
+  }
+
+  /** Remove all actors (new scenario run / Stop). */
+  clear() {
+    for (const a of Object.values(this.actors)) for (const e of a.entities) this.viewer.entities.remove(e);
+    this.actors = {};
   }
 
   /** Position of the first intruder-type actor (for the camera "follow" fallback). */

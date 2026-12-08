@@ -3,7 +3,7 @@
 // (sentrymesh/system/weather environmental flag): they are different things and are shown separately.
 import * as Cesium from "cesium";
 
-const RAIN_RADIUS = 250; // m around the camera
+const RAIN_RADIUS = 150; // m around the camera (light rain: integrated GPUs)
 const FALL_PER_FRAME = 4.0; // m per frame
 
 function rainImage() {
@@ -45,12 +45,12 @@ export class Weather {
       this.rain = scene.primitives.add(new Cesium.ParticleSystem({
         modelMatrix: Cesium.Matrix4.fromTranslation(scene.camera.positionWC),
         speed: -1.0,
-        lifetime: 1.2,
+        lifetime: 1.0,
         emitter: new Cesium.SphereEmitter(RAIN_RADIUS),
         startScale: 1.0,
         endScale: 0.6,
         image: rainImage(),
-        emissionRate: 1500.0,
+        emissionRate: 600.0,
         startColor: new Cesium.Color(0.7, 0.8, 1.0, 0.0),
         endColor: new Cesium.Color(0.7, 0.8, 1.0, 0.7),
         imageSize: new Cesium.Cartesian2(2, 16),

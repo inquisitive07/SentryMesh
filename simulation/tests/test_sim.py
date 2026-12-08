@@ -14,6 +14,7 @@ from sim.engine import Simulation, run_headless  # noqa: E402
 from sim.node import AlertGate  # noqa: E402
 from sim.signal import attenuation  # noqa: E402
 from sim.world import World  # noqa: E402
+from geometry import rect_cfg  # noqa: E402
 
 CFG = yaml.safe_load(open(SIM_DIR / "config.yaml", encoding="utf-8"))
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -45,8 +46,8 @@ def test_vibration_fades_faster_than_sound():
 
 
 # --- world --------------------------------------------------------------------------------------
-def test_world_default_layout():
-    w = World(CFG)
+def test_world_layout_on_test_rectangle():
+    w = World(rect_cfg(CFG))
     assert w.length == pytest.approx(320)
     assert [n.node_id for n in w.nodes] == [f"sim_{i:02d}" for i in range(2, 10)]
     assert np.allclose(w.gate_xy, [50, 0])

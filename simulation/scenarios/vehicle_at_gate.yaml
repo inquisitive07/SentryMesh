@@ -8,10 +8,10 @@ events:
     type: vehicle
     start: 10
     speed: 3.0
-    waypoints: [[50, -60], [50, -4]]
+    waypoints: [[35.9, -57.5], [31.8, -1.7]]
   - id: vehicle_idle
     type: vehicle
     start: 28.7
     duration: 40
     strength: 0.5
-    position: [50, -4]
+    position: [31.8, -1.7]

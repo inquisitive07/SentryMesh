@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .geo import GeoFrame, camera_center, frame_from_config, local_perimeter
+from .geo import GeoFrame, active_site, camera_center, frame_from_config, local_perimeter
 
 
 @dataclass(frozen=True)
@@ -29,8 +29,17 @@ class World:
         self.seg_len = seg_len
         self.seg_start_s = np.concatenate([[0.0], np.cumsum(seg_len)[:-1]])
         self.length = float(seg_len.sum())
-        self.gate_s = float(w["gate"]["s"]) % self.length
-        self.gate_width = float(w["gate"].get("width_m", 0.0))
+        site = active_site(cfg)
+        gate = dict(w["gate"])
+        if site is not None and site.get("gate"):
+            gate.update(site["gate"])   # the site's gate replaces world.gate (s: null -> use side)
+        if gate.get("s") is not None:
+            self.gate_s = float(gate["s"]) % self.length
+        elif gate.get("side"):
+            self.gate_s = self.side_midpoint_s(gate["side"])
+        else:
+            raise ValueError("gate needs s (arc length) or side (north/south/east/west)")
+        self.gate_width = float(gate.get("width_m", 0.0))
         self.gate_xy = self.point_at(self.gate_s)
 
         n = w["nodes"]
@@ -50,6 +59,22 @@ class World:
         self.node_xy = np.array([nd.xy for nd in self.nodes])
         # CCTV cameras with local centres (config may give center or center_latlon)
         self.cameras = [dict(c, center=camera_center(c, self.geo).tolist()) for c in cfg.get("cctv", {}).get("cameras", [])]
+
+    def side_midpoint_s(self, side: str) -> float:
+        """Arc length of the middle of the fence side that faces compass `side` (north/south/east/west): the segment
+        whose outward normal points most that way (ties: the longer one). Needs a geo frame or an east/north
+        local frame."""
+        bearing = {"north": 0.0, "east": 90.0, "south": 180.0, "west": 270.0}[str(side).lower()]
+        heading = self.geo.heading_deg if self.geo is not None else 90.0
+        best, best_key = 0, None
+        for i in range(len(self.seg_a)):
+            d = (self.seg_b[i] - self.seg_a[i]) / self.seg_len[i]
+            out = np.array([d[1], -d[0]])   # right of travel = outside for a counter-clockwise fence
+            b = (heading - np.degrees(np.arctan2(out[1], out[0]))) % 360.0
+            key = (round(np.cos(np.radians(b - bearing)), 2), self.seg_len[i])
+            if best_key is None or key > best_key:
+                best, best_key = i, key
+        return float(self.seg_start_s[best] + self.seg_len[best] / 2)
 
     def latlon(self, x: float, y: float) -> tuple[float, float] | None:
         return None if self.geo is None else self.geo.to_latlon(x, y)

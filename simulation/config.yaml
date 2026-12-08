@@ -4,30 +4,51 @@
 # Values marked CAL are "to be calibrated from field recordings" (Phase 5).
 
 world:
-  # Closed polyline in local metres (last point joins back to the first). Default: 100 x 60 m rectangle.
+  # Fallback closed polyline in local metres (used only when geo has no active site / lat-lon corners;
+  # the unit tests use it as a fixed 100 x 60 m test geometry).
   perimeter: [[0, 0], [100, 0], [100, 60], [0, 60]]
-  # Gate: arc-length position along the perimeter (s = 50 -> middle of the south side) and width.
+  # Gate: arc-length position s along the perimeter, or side: north/south/east/west (middle of that side).
+  # The active site's `gate` (geo.sites) overrides this; s = null there means "use the side".
   gate: {s: 50.0, width_m: 6.0}
   nodes:
     count: 8            # used when spacing_m is null
     spacing_m: null     # if set, place a node every spacing_m metres instead of using count
-    offset_m: 20.0      # arc-length of the first node from perimeter point 0
+    offset_m: 13.1      # arc-length of the first node from perimeter point 0 (DJ Hostel: half a spacing west
+                        # of the gate side's start, so the gate falls between sim_02 and sim_03)
     first_id: 2         # ids sim_02, sim_03, ...
   # Real (hardware) nodes: not simulated, but the correlator needs their fence position.
-  # node_01 sits between sim_02 (s = 20) and sim_03 (s = 60). Change s to where the box is mounted.
+  # node_01 sits between sim_02 (s = 13.1) and sim_03 (s = 39.4). Change s to where the box is mounted.
   real_nodes:
-    - {id: node_01, s: 40.0}
+    - {id: node_01, s: 26.3}
 
 geo:
-  # Where the fence is on Earth (used by the 3D viewer; local metres stay the simulation's working frame).
-  # Option A: anchor the rectangle above: perimeter point 0 (local [0, 0]) sits at lat/lon, and the local +x
-  #           axis (point 0 -> point 1) points at compass bearing heading_deg (0 = north, 90 = east).
-  # Option B: perimeter_latlon: ordered [lat, lon] fence corners; REPLACES world.perimeter (spacing logic unchanged;
-  #           cameras may then use center_latlon: [lat, lon] instead of center).
-  # FILL IN: these are PLACEHOLDER values (a university campus in California), not the project campus.
-  # Put the real campus coordinates here.
-  anchor: {lat: 37.42940, lon: -122.16970, heading_deg: 90.0}   # FILL IN
-  perimeter_latlon: null                                          # FILL IN (optional), e.g. [[lat, lon], ...]
+  # Where the fences are on Earth. Local metres stay the simulation's working frame.
+  # sites: every site we may deploy at. corners = ordered [lat, lon] fence corners (either winding; they are put
+  #   counter-clockwise, so the first corner becomes the last listed one when given clockwise, and s = 0 is there).
+  #   gate.side = north/south/east/west: the gate is in the middle of that side. corners: null = not surveyed yet.
+  #   The viewer draws every site with corners; `python -m sim.sites <lat> <lon>` says which site a point is in.
+  # active_site: the site the simulation (and all scenarios) runs on.
+  active_site: dj_hostel
+  sites:
+    - id: dj_hostel
+      name: DJ Hostel (girls hostel, RVCE)
+      # given clockwise from the NW corner; stored counter-clockwise from the SW corner:
+      # south side 0-63.1 m, SE diagonal 63.1-77.5, east 77.5-97.7, north 97.7-173.3, west 173.3-210.2 (210.2 m)
+      corners: [[12.923140, 77.502843], [12.923113, 77.503540], [12.922932, 77.503548], [12.922851, 77.503445],
+                [12.922809, 77.502865]]
+      gate: {side: south, s: null, width_m: 6.0}
+    - id: industry
+      name: "<industry name>"          # to be added later
+      corners: null                    # to be added later
+      gate: {side: null}
+    - id: rvce_campus
+      name: "<college / RVCE campus>"  # to be added later
+      corners: null                    # to be added later
+      gate: {side: null}
+  # Older options, used only when no active site is set:
+  # anchor: world.perimeter point 0 at lat/lon, local +x at compass bearing heading_deg (0 = north, 90 = east).
+  anchor: {lat: 12.922809, lon: 77.502865, heading_deg: 90.0}
+  perimeter_latlon: null   # ordered [lat, lon] corners (replaces world.perimeter)
 
 mqtt:
   host: 127.0.0.1     # not "localhost": on Windows that tries IPv6 first and costs ~2 s per connect
@@ -107,8 +128,10 @@ classifier:
 cctv:
   # Circular coverage zones. An alert is verified if an online camera's zone contains the true source.
   cameras:
-    - {id: cam_gate, center: [50, 0], radius_m: 15.0}
-    - {id: cam_ne,   center: [100, 60], radius_m: 15.0}
+    # local metres of the active site (DJ Hostel): cam_gate at the gate (s = 31.6), cam_ne at the NE corner.
+    # center_latlon: [lat, lon] may be used instead of center.
+    - {id: cam_gate, center: [31.5, 2.3], radius_m: 15.0}
+    - {id: cam_ne,   center: [73.2, 33.8], radius_m: 15.0}
 
 correlator:
   # Cross-node correlation (simulation/correlator/). These are DESIGN parameters of the correlator (not physical

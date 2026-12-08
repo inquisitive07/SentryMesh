@@ -71,8 +71,11 @@ export default function FenceLine({
     }
   }
 
-  const svgWidth = 840
-  const svgHeight = 160
+  // Many nodes (e.g. node_01 + 11 simulated): widen the drawing so posts keep >= 80 px each (the wrapper scrolls
+  // horizontally) and tilt the names so they never overlap.
+  const crowded = displayNodes.length >= 10
+  const svgWidth = Math.max(840, 80 * (displayNodes.length + 1))
+  const svgHeight = crowded ? 190 : 160
   const postSpacing = svgWidth / (displayNodes.length + 1)
 
   return (
@@ -132,7 +135,8 @@ export default function FenceLine({
       <div className="relative overflow-x-auto py-2">
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-          className="w-full max-w-full h-auto min-w-[650px] select-none"
+          className="w-full h-auto select-none"
+          style={{ minWidth: crowded ? `${svgWidth}px` : '650px' }}
         >
           <defs>
             {/* Pattern for fence chainlink / wire mesh */}
@@ -231,8 +235,9 @@ export default function FenceLine({
                 {/* Node ID Label */}
                 <text
                   x={x}
-                  y="145"
-                  textAnchor="middle"
+                  y={crowded ? 140 : 145}
+                  textAnchor={crowded ? 'end' : 'middle'}
+                  transform={crowded ? `rotate(-35 ${x} 140)` : undefined}
                   className={`text-xs font-mono font-semibold transition-colors ${
                     isSelected ? 'fill-cyan-400 font-bold' : 'fill-slate-300'
                   }`}
@@ -240,15 +245,17 @@ export default function FenceLine({
                   {formatNodeName(node.id)}
                 </text>
 
-                {/* Status caption */}
-                <text
-                  x={x}
-                  y="157"
-                  textAnchor="middle"
-                  className="text-[10px] fill-slate-500 font-sans"
-                >
-                  {status.label}
-                </text>
+                {/* Status caption (left out when crowded: the colour and the hover card show it) */}
+                {!crowded && (
+                  <text
+                    x={x}
+                    y="157"
+                    textAnchor="middle"
+                    className="text-[10px] fill-slate-500 font-sans"
+                  >
+                    {status.label}
+                  </text>
+                )}
               </g>
             )
           })}
@@ -260,7 +267,13 @@ export default function FenceLine({
             className="absolute z-20 pointer-events-none bg-slate-900 border border-slate-700/80 rounded-lg p-3 shadow-2xl text-xs min-w-[220px] backdrop-blur-md"
             style={{
               top: '10px',
-              left: `${Math.min(svgWidth - 240, Math.max(10, (displayNodes.findIndex((n) => n.id === hoveredNode.id) + 1) * (100 / (displayNodes.length + 1)) * 7))}%`,
+              // crowded: the SVG is exactly svgWidth px wide (scrolls) -> px; otherwise it scales to the box -> %
+              left: (() => {
+                const x = postSpacing * (displayNodes.findIndex((n) => n.id === hoveredNode.id) + 1)
+                return crowded
+                  ? `${Math.min(svgWidth - 240, Math.max(10, x - 110))}px`
+                  : `${Math.min(70, Math.max(1, (x / svgWidth) * 100 - 12))}%`
+              })(),
             }}
           >
             <div className="flex items-center justify-between font-bold border-b border-slate-800 pb-1.5 mb-2">

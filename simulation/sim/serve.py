@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .engine import Simulation
+from .geo import active_site, ccw_corners, sites
 from .publisher import MqttPublisher
 from .run import SCENARIO_DIR, SIM_DIR, RunLog, load_yaml, scenario_path
 from .world import World
@@ -69,8 +70,15 @@ def layout_message(cfg: dict) -> dict:
         s = float(rn["s"]) % w.length
         nodes.append({"id": rn["id"], "s": round(s, 2), "real": True, **ll(w.point_at(s))})
     spacing = (cfg.get("correlator") or {}).get("node_spacing_m") or w.length / max(len(w.nodes), 1)
+    act = active_site(cfg)
+    site_list = [{"id": st.get("id"), "name": st.get("name"), "active": act is not None and st.get("id") == act.get("id"),
+                  "gate_side": (st.get("gate") or {}).get("side"),
+                  "corners": [{"lat": lat, "lon": lon} for lat, lon in ccw_corners(st["corners"])]}
+                 for st in sites(cfg) if st.get("corners")]
     return {
         "geo": {"lat0": w.geo.lat0, "lon0": w.geo.lon0, "heading_deg": w.geo.heading_deg},
+        "site": {"id": act.get("id"), "name": act.get("name")} if act else None,
+        "sites": site_list,   # every configured site with corners (the active one is also the fence below)
         "length": w.length,
         "spacing": spacing,
         "perimeter": [{**ll(p), "s": round(float(s), 3)} for p, s in zip(w.vertices, w.seg_start_s)],
