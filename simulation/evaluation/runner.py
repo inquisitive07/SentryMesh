@@ -1,0 +1,223 @@
+"""One evaluation run: build the site config + scenario for a job, simulate headless (no MQTT, no pacing),
+correlate in memory twice (alerts only; alerts + telemetry), score three modes, write the run folder.
+
+Run folder (evaluation/results*/<exp>/runs/<site>/<setting>/<scenario>/s<seed>/):
+  meta.json (job, git commit, config sha, layout), events/ticks/alerts.csv.gz (ground truth + node ticks),
+  incidents.csv.gz + incidents_alerts_only.csv.gz (correlator output), result.json (written last = finished).
+"""
+from __future__ import annotations
+
+import copy
+import csv
+import gzip
+import hashlib
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+from correlator.output import INCIDENT_COLS, incident_row
+from correlator.replay import run_correlator
+from sim.engine import Simulation
+from sim.run import ALERT_COLS, EVENT_COLS, SCENARIO_DIR, TICK_COLS
+from sim.world import World
+
+from . import metrics
+
+EVAL_DIR = Path(__file__).resolve().parent
+FROZEN = EVAL_DIR / "frozen_config.yaml"
+EXPERIMENTS = EVAL_DIR / "experiments.yaml"
+START = datetime(2026, 1, 1, tzinfo=timezone.utc)   # fixed sim start time: runs are reproducible byte for byte
+
+
+def load_yaml(p) -> dict:
+    with open(p, encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def file_sha(p: Path) -> str:
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()[:12]
+
+
+def git_commit() -> str:
+    try:
+        root = EVAL_DIR.parent.parent
+        h = subprocess.run(["git", "rev-parse", "--short=10", "HEAD"], cwd=root, capture_output=True, text=True,
+                           check=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", "simulation/sim", "simulation/correlator",
+                                "simulation/evaluation/frozen_config.yaml"], cwd=root, capture_output=True,
+                               text=True).stdout.strip()
+        return h + ("-dirty" if dirty else "")
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+# --- sites ----------------------------------------------------------------------------------------
+def _signed_offset(world: World, p) -> tuple[float, float]:
+    s, d = world.project(p)
+    inside = np.linalg.norm(world.fence_offset_point(s, d) - p) <= np.linalg.norm(world.fence_offset_point(s, -d) - p)
+    return s, d if inside else -d
+
+
+def remap_point(p, src: World, dst: World) -> list[float]:
+    """Same relative arc position along the fence, same signed distance from it."""
+    s, off = _signed_offset(src, np.asarray(p, float))
+    q = dst.fence_offset_point(s * dst.length / src.length, off)
+    return [round(float(q[0]), 2), round(float(q[1]), 2)]
+
+
+def site_config(base: dict, site: dict) -> tuple[dict, World, World]:
+    """(cfg for the site, base world, site world). Real nodes are dropped (not simulated)."""
+    cfg = copy.deepcopy(base)
+    cfg["world"]["real_nodes"] = []
+    src = World(cfg)
+    if not site.get("perimeter"):
+        return cfg, src, src
+    cfg["geo"]["active_site"] = None
+    cfg["world"]["perimeter"] = site["perimeter"]
+    dst_len = World(cfg).length
+    k = dst_len / src.length
+    cfg["world"]["gate"] = {"s": round(src.gate_s * k, 2), "width_m": src.gate_width}
+    cfg["world"]["nodes"]["offset_m"] = round(float(cfg["world"]["nodes"]["offset_m"]) * k, 2)
+    dst = World(cfg)
+    cfg["cctv"]["cameras"] = [{"id": c["id"], "center": remap_point(c["center"], src, dst), "radius_m": c["radius_m"]}
+                              for c in src.cameras]
+    return cfg, src, World(cfg)
+
+
+def remap_scenario(sc: dict, src: World, dst: World) -> dict:
+    if src is dst:
+        return sc
+    k = dst.length / src.length
+    sc = copy.deepcopy(sc)
+    for e in sc.get("events", []):
+        if "fence_s" in e:
+            e["fence_s"] = round(float(e["fence_s"]) * k, 2)
+        if "fence_path" in e:
+            e["fence_path"]["from_s"] = round(float(e["fence_path"]["from_s"]) * k, 2)
+            e["fence_path"]["to_s"] = round(float(e["fence_path"]["to_s"]) * k, 2)
+        if "position" in e:
+            e["position"] = remap_point(e["position"], src, dst)
+        if "waypoints" in e:
+            e["waypoints"] = [remap_point(p, src, dst) for p in e["waypoints"]]
+    return sc
+
+
+# --- settings -------------------------------------------------------------------------------------
+def confusion(p: float, classes: list[str]) -> dict:
+    """Diagonal p, the rest spread evenly (rows sum to 1)."""
+    n = len(classes)
+    off = (1.0 - p) / (n - 1)
+    return {c: [round(p if j == i else off, 6) for j in range(n)] for i, c in enumerate(classes)}
+
+
+def apply_setting(param: str | None, value, cfg: dict, sc: dict, seed: int, failure_window) -> tuple[dict, dict]:
+    cfg, sc = copy.deepcopy(cfg), copy.deepcopy(sc)
+    if param is None:
+        pass
+    elif param == "node_count":
+        length = World(cfg).length
+        cfg["world"]["nodes"].update(count=int(value), spacing_m=None, offset_m=round(length / (2 * int(value)), 2))
+    elif param == "node_accuracy":
+        cfg["classifier"]["confusion"] = confusion(float(value), cfg["classifier"]["classes"])
+    elif param == "wrong_class_scale":
+        cfg["classifier"]["confidence"]["wrong_class_scale"] = float(value)
+    elif param == "failed_nodes":
+        k = int(value)
+        if k:
+            ids = [n.node_id for n in World(cfg).nodes]
+            rng = np.random.default_rng([seed, 4242, k])      # separate stream: the sim's own RNG is untouched
+            chosen = rng.choice(len(ids), size=k, replace=False)
+            times = rng.uniform(float(failure_window[0]), float(failure_window[1]), size=k)
+            sc["node_failures"] = [{"node": ids[i], "at": round(float(t), 1)} for i, t in zip(chosen, times)]
+    else:
+        raise ValueError(f"unknown sweep param {param!r}")
+    return cfg, sc
+
+
+def load_scenario(name: str, inline: dict) -> dict:
+    if name in inline:
+        return {"name": name, **copy.deepcopy(inline[name])}
+    return load_yaml(SCENARIO_DIR / f"{name}.yaml")
+
+
+# --- one job --------------------------------------------------------------------------------------
+def job_dir(out_root: Path, job: dict) -> Path:
+    setting = "base" if job["param"] is None else f"{job['param']}={job['value']}"
+    return out_root / job["exp"] / "runs" / job["site"] / setting / job["scenario"] / f"s{job['seed']}"
+
+
+def _write_gz(path: Path, cols, rows):
+    with gzip.open(path, "wt", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
+def run_job(job: dict) -> dict:
+    """job: exp, site, site_spec, param, value, scenario, seed, out_root, inline, match, failure_window,
+    git, config_sha. Returns the result dict (also written to result.json)."""
+    base = load_yaml(FROZEN)
+    cfg, src, dst = site_config(base, job["site_spec"])
+    sc = remap_scenario(load_scenario(job["scenario"], job["inline"]), src, dst)
+    cfg, sc = apply_setting(job["param"], job["value"], cfg, sc, job["seed"], job["failure_window"])
+
+    sim = Simulation(cfg, sc, seed=job["seed"])
+    sim.start(START)
+    from datetime import timedelta
+    events, ticks, alerts, msgs = [], [], [], []
+    while not sim.done():
+        r = sim.step(START + timedelta(seconds=sim.t))
+        events += r.events
+        ticks += r.ticks
+        alerts += r.alerts
+        msgs += [(m["t"], m["topic"], m["payload"]) for m in r.messages]
+    sim.stop()
+
+    incs = {}
+    for mode, use_tel in (("alerts_telemetry", True), ("alerts_only", False)):
+        ccfg = copy.deepcopy(sim.cfg)
+        ccfg["correlator"]["use_telemetry"] = use_tel
+        rows = []
+        run_correlator(ccfg, msgs, START, lambda em, rows=rows: rows.append(incident_row(em)))
+        incs[mode] = rows
+
+    world = sim.world
+    baseline_spacing = World(site_config(base, job["site_spec"])[0]).length / int(base["world"]["nodes"]["count"])
+    tol = float(job["match"]["tolerance_spacings"]) * baseline_spacing
+    grace = float(job["match"]["grace_s"])
+    truth = metrics.event_tracks(events)
+    node_s = {n.node_id: n.s for n in world.nodes}
+    sources = {"raw": metrics.raw_alarm_rows(alerts, node_s),
+               "alerts_only": metrics.incident_alarm_rows(incs["alerts_only"]),
+               "alerts_telemetry": metrics.incident_alarm_rows(incs["alerts_telemetry"])}
+    modes = {}
+    for mode, rows in sources.items():
+        m = metrics.score(rows, truth, world.length, tol, grace, sim.duration)
+        m["incidents"] = len(alerts) if mode == "raw" else metrics.count_incidents(incs[mode])
+        modes[mode] = m
+
+    d = job_dir(Path(job["out_root"]), job)
+    d.mkdir(parents=True, exist_ok=True)
+    layout = {"length": world.length, "perimeter": world.vertices.round(2).tolist(),
+              "gate": {"s": world.gate_s, "xy": world.gate_xy.round(2).tolist(), "width_m": world.gate_width},
+              "nodes": [{"id": n.node_id, "s": round(n.s, 2), "xy": n.xy.round(2).tolist()} for n in world.nodes],
+              "cameras": world.cameras, "tick_s": sim.dt, "duration": sim.duration}
+    meta = {k: job[k] for k in ("exp", "site", "param", "value", "scenario", "seed", "git", "config_sha")}
+    meta.update(tolerance_m=round(tol, 2), grace_s=grace, scenario_used=sc, layout=layout,
+                cctv_outages=sc.get("cctv_outages", []), node_failures=sc.get("node_failures", []))
+    with open(d / "meta.json", "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=1)
+    _write_gz(d / "events.csv.gz", EVENT_COLS, events)
+    _write_gz(d / "ticks.csv.gz", TICK_COLS, ticks)
+    _write_gz(d / "alerts.csv.gz", ALERT_COLS, alerts)
+    _write_gz(d / "incidents.csv.gz", INCIDENT_COLS, incs["alerts_telemetry"])
+    _write_gz(d / "incidents_alerts_only.csv.gz", INCIDENT_COLS, incs["alerts_only"])
+    result = {**{k: meta[k] for k in ("exp", "site", "param", "value", "scenario", "seed", "git", "config_sha")},
+              "duration_s": sim.duration, "raw_alerts": len(alerts), "modes": modes}
+    with open(d / "result.json", "w", encoding="utf-8") as f:
+        json.dump(result, f, indent=1)
+    return result

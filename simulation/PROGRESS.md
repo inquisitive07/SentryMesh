@@ -1,11 +1,15 @@
 # Simulation progress
 ## Status
 - Phase 1: done (2026-12-04) | Phase 2: done (2026-12-04) | Phase 3: done (2026-12-04; follow-up 2026-12-08: real site,
-  multi-site config, viewer fixes/performance/UX) | Phase 4: not started | Phase 5: not started
+  multi-site config, viewer fixes/performance/UX) | Phase 4: code done 2026-12-08, full run 5547/6800 (see Known
+  issues) | Phase 5: not started
 
 ## How to run (current)
 From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simulation\requirements.txt` (once).
-- Tests: `cd simulation && python -m pytest -q` (37 tests: 12 sim + 16 correlator + 9 geo/serve/sites)
+- Tests: `cd simulation && python -m pytest -q` (50 tests: 12 sim + 16 correlator + 9 geo/serve/sites + 13 evaluation)
+- Evaluation: `python -m evaluation.run_all [--quick] [--only E1,E2] [--force] [--report-only] [--workers N]`
+  (quick 680 runs ~3.5 min; full 6800 runs ~25-30 min on 8 cores; resumable) -> `evaluation/results/summary.md`
+- Offline backup view: `python -m evaluation.replay_view runs\<run>` -> `<run>\replay.html` (`#t=60&play`)
 - Sites: `python -m sim.sites --list`; `python -m sim.sites <lat> <lon>` -> which site the point is in
 - Demo: `simulation\start_demo.bat` (6 windows) or by hand, see README "Demo run order":
   `amqtt -c simulation\amqtt.yaml` | backend | dashboard | `python -m sim.serve` | `python -m correlator.run` |
@@ -36,7 +40,15 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
   (posts, states at 4 Hz, pulses, coverage gaps), `actors.js`, `incidents.js` (markers, fence-following trails,
   arrows), `weather.js`, `ui.js` (top bar, scenario panel, collapsible panels, legend, notice), `style.css`;
   `scripts/copy-cesium.mjs`; `.env.example` (committed), `.env.local` (token, gitignored)
-- `tests/test_sim.py`, `test_correlator.py`, `test_geo_serve.py`, `geometry.py` (fixed 320 m test rectangle); `README.md`
+- `evaluation/experiments.yaml`: seeds (tuning 1-20, evaluation 101-150), match rule, sites, inline 30-min scenarios, E1-E6
+- `evaluation/frozen_config.yaml`: frozen copy of config.yaml used by every evaluation run (its sha is in each result)
+- `evaluation/runner.py`: site config (rectangle mapping), scenario remap, sweep settings, one job -> run folder + result.json
+- `evaluation/metrics.py`: alarm/event matching, detection, false alarms, latency, loc error; `stats.py`: mean + 95% t-CI
+- `evaluation/run_all.py`: batch CLI (multiprocessing, resumable); `report.py`: results.csv, summary.md, figures
+- `evaluation/replay_view.py` + `replay_view.html`: self-contained offline 2D replay page of a run folder
+- `tests/test_sim.py`, `test_correlator.py`, `test_geo_serve.py`, `test_evaluation.py`, `geometry.py` (fixed 320 m test rectangle); `README.md`
+- Phase 4 small refactors (output identical, checked byte for byte): `correlator/replay.py` `run_correlator()`,
+  `correlator/output.py` `incident_row()`; `requirements.txt` + matplotlib; `.gitignore` eval run logs
 - Outside simulation/ (asked for): `frontend/src/components/FenceLine.jsx` (labels readable with 10+ nodes)
 
 ## Results
@@ -93,7 +105,26 @@ Follow-up (2026-12-08):
 - Render errors restart the render loop (a Cesium ellipse-axis race once stopped rendering; fixed at the source too).
 - No static-copy Vite plugin: `scripts/copy-cesium.mjs` (postinstall/predev/prebuild) copies Cesium assets.
 
+Phase 4 (2026-12-08):
+- Evaluation is headless and in memory: sim -> messages -> `run_correlator` twice (alerts only; alerts+telemetry), no
+  MQTT, fixed start time (reproducible). Three modes scored with one rule set (`evaluation/metrics.py`).
+- Matching: alarm row matches an intrusion active within the last 5 s (= incident window) and within 2 x the site's
+  BASELINE 8-node spacing along the fence; fixed per site so sparse layouts in E3 are not scored more leniently.
+  Raw alarm = each alert at its node; correlated alarm = each ever-confirmed incident. Closing/predicted rows are
+  not used for localisation error.
+- Aggregation per seed first (pooling scenarios in E3-E5), then mean ± 95% Student-t CI over seeds.
+- Rectangle site: scenarios, gate, cameras, node offset mapped by relative arc length, same distance from the fence.
+- Real node_01 dropped from evaluation (not simulated). E5 failures: random nodes, random time 5-40 s, own RNG.
+- Run logs gzipped (events, ticks, alerts, incidents) in `evaluation/results/E*/runs/` (~0.5 GB, gitignored);
+  summary.md, results.csv and figures are committed.
+
 ## Known issues / TODO
+- Phase 4 full run was killed at 5547/6800 runs (system low on memory, not a code error): E5 (800) and 53 E4 runs
+  missing. Finish with `python -m evaluation.run_all` (resumes, ~3 min), then check summary.md/figures and fill in the
+  Results numbers. Results so far record git `304d237655-dirty` (Phase 4 code not yet committed): after committing,
+  `python -m evaluation.run_all --force` (~30 min) re-runs them under the clean commit hash.
+- Weather is spatially uniform, so with 8 nodes both sites give identical RAW storm alerts per seed (E2); only the
+  correlated numbers differ between sites.
 - 30 fps on the integrated-GPU laptop not measured yet: open http://localhost:5174/?debug=1 and note the FPS.
 - Small site: vehicle_at_gate gives a false confirmed track on the far (north) side; storm_with_intruder 1/10 seeds a
   false confirmed incident. Correlator not retuned (design params were set on the 320 m rectangle); revisit with
@@ -104,14 +135,8 @@ Follow-up (2026-12-08):
 - Two intruders close together merge into one incident. Live correlator uses receive time (sim must run at speed 1).
 - sim.serve and sim.run use the same MQTT client ids: do not run both at once. No node restore after a failure.
 
-## Notes for the next phase (Phase 4: evaluation)
-- Geometry is now DJ Hostel (210 m, spacing 26.3 m); spacing sweeps change `world.nodes.count/spacing_m` on it.
-- Offline pipeline is ready: `sim.run --no-mqtt` per seed/config -> `correlator.score` (score.json per run,
-  `--alerts-only` for the comparison). Run folders are `<ts>_<scenario>_s<seed>`; meta.json has seed/scenario.
-- Sweeps need config overrides per run: `Simulation(cfg, scenario, seed)` + `RunLog` or `run_headless`; scenario
-  `config_overrides` is deep-merged (e.g. `world.nodes.spacing_m`, `classifier.confusion`).
-- Node-accuracy sweep 60-90%: change the confusion diagonal (rows must sum to 1); default stays the measured value.
-- Latency: score.json `latency_s` (first confirmed matched row - event start). Walker latency is dominated by
-  confirmation (see Known issues).
-- Offline backup view: a run folder has everything (events.csv truth, messages.csv, incidents.csv); the viewer could
-  replay it by publishing those to MQTT with the original timing (not built yet).
+## Notes for the next phase (Phase 5: calibration)
+- Re-run `python -m evaluation.run_all --force` after calibrating CAL constants: copy the new config to
+  `evaluation/frozen_config.yaml` first (any change there invalidates old runs). Tune only on `--seeds tuning`.
+- Demo fallback: pre-build replay pages with `python -m evaluation.replay_view <run> --no-open`.
+

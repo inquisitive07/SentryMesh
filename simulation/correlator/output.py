@@ -35,6 +35,16 @@ def correlator_config(layout_cfg: dict, config_path=DEFAULT_CONFIG, alerts_only:
     return cfg
 
 
+def incident_row(em: dict) -> dict:
+    """One incidents.csv row (all values as written to the CSV) from a correlator emission."""
+    m = em["msg"]
+    row = {k: m.get(k, "") for k in INCIDENT_COLS}
+    row.update(t=em["t"], published=int(em["publish"]), nodes=";".join(m["nodes"]),
+               flags=";".join(m["flags"]), verified=int(m["verified"]), confirmed=int(m["confirmed"]),
+               predicted=int(m["predicted"]))
+    return row
+
+
 class IncidentCsv:
     def __init__(self, path: Path):
         self.path = path
@@ -44,12 +54,7 @@ class IncidentCsv:
         self.rows = 0
 
     def write(self, em: dict):
-        m = em["msg"]
-        row = {k: m.get(k, "") for k in INCIDENT_COLS}
-        row.update(t=em["t"], published=int(em["publish"]), nodes=";".join(m["nodes"]),
-                   flags=";".join(m["flags"]), verified=int(m["verified"]), confirmed=int(m["confirmed"]),
-                   predicted=int(m["predicted"]))
-        self.w.writerow(row)
+        self.w.writerow(incident_row(em))
         self.rows += 1
 
     def flush(self):

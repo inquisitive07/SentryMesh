@@ -1,0 +1,117 @@
+"""Batch evaluation: python -m evaluation.run_all [--quick] [--only E1,E3] [--seeds evaluation|tuning]
+                                                 [--workers N] [--force] [--report-only]
+
+Runs every experiment of evaluation/experiments.yaml headless (no MQTT, as fast as possible) in parallel over CPU
+cores, skips runs that are already finished with the same frozen config (resumable: just run it again after an
+interruption), then writes results.csv per experiment, summary.md and figures (evaluation.report).
+Output: evaluation/results/ (evaluation seeds 101-150), results_quick/ (--quick), results_tuning/ (tuning seeds).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import multiprocessing as mp
+import os
+import sys
+import time
+from pathlib import Path
+
+from .runner import EVAL_DIR, EXPERIMENTS, FROZEN, file_sha, git_commit, job_dir, load_yaml, run_job
+
+
+def out_root(seed_set: str, quick: bool) -> Path:
+    if seed_set == "tuning":
+        return EVAL_DIR / "results_tuning"
+    return EVAL_DIR / ("results_quick" if quick else "results")
+
+
+def seeds_for(exp_cfg: dict, seed_set: str, quick: bool) -> list[int]:
+    lo, hi = exp_cfg["seeds"][seed_set]
+    seeds = list(range(int(lo), int(hi) + 1))
+    return seeds[: int(exp_cfg["seeds"]["quick"])] if quick else seeds
+
+
+def build_jobs(exp_cfg: dict, only: set[str] | None, seeds: list[int], root: Path, git: str, sha: str) -> list[dict]:
+    jobs = []
+    for exp, e in exp_cfg["experiments"].items():
+        if only and exp not in only:
+            continue
+        sweep = e.get("sweep") or {"param": None, "values": [None]}
+        for site, spec in exp_cfg["sites"].items():
+            for value in sweep["values"]:
+                for sc in e["scenarios"]:
+                    for seed in seeds:
+                        jobs.append({"exp": exp, "site": site, "site_spec": spec or {}, "param": sweep["param"],
+                                     "value": value, "scenario": sc, "seed": seed, "out_root": str(root),
+                                     "inline": exp_cfg.get("inline_scenarios") or {}, "match": exp_cfg["match"],
+                                     "failure_window": exp_cfg["failure_window_s"], "git": git, "config_sha": sha})
+    return jobs
+
+
+def is_done(job: dict) -> bool:
+    p = job_dir(Path(job["out_root"]), job) / "result.json"
+    if not p.exists():
+        return False
+    try:
+        return json.loads(p.read_text(encoding="utf-8")).get("config_sha") == job["config_sha"]
+    except (OSError, ValueError):
+        return False
+
+
+def _work(job: dict) -> tuple[str, str | None]:
+    try:
+        run_job(job)
+        return job["exp"], None
+    except Exception as e:   # report and continue; the run stays unfinished and is retried next time
+        return job["exp"], f"{job['exp']} {job['site']} {job['param']}={job['value']} {job['scenario']} " \
+                           f"s{job['seed']}: {type(e).__name__}: {e}"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--quick", action="store_true", help="5 seeds per setting (fast check)")
+    ap.add_argument("--seeds", choices=["evaluation", "tuning"], default="evaluation")
+    ap.add_argument("--only", help="comma-separated experiment ids, e.g. E1,E2")
+    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    ap.add_argument("--force", action="store_true", help="re-run finished runs too (e.g. after committing, so the "
+                    "results record a clean git commit)")
+    ap.add_argument("--report-only", action="store_true", help="only rebuild results.csv, summary.md, figures")
+    a = ap.parse_args(argv)
+
+    exp_cfg = load_yaml(EXPERIMENTS)
+    only = {x.strip() for x in a.only.split(",")} if a.only else None
+    root = out_root(a.seeds, a.quick)
+    root.mkdir(parents=True, exist_ok=True)
+    git, sha = git_commit(), file_sha(FROZEN)
+    seeds = seeds_for(exp_cfg, a.seeds, a.quick)
+
+    if not a.report_only:
+        jobs = build_jobs(exp_cfg, only, seeds, root, git, sha)
+        todo = [j for j in jobs if a.force or not is_done(j)]
+        # long runs first so the pool does not end on one slow job
+        todo.sort(key=lambda j: -int("30min" in j["scenario"]))
+        print(f"{len(jobs)} runs ({len(jobs) - len(todo)} already done), {a.seeds} seeds {seeds[0]}-{seeds[-1]}, "
+              f"{a.workers} workers, frozen config {sha}, git {git} -> {root}")
+        t0 = time.monotonic()
+        errors = []
+        if todo:
+            with mp.Pool(a.workers) as pool:
+                for i, (_, err) in enumerate(pool.imap_unordered(_work, todo, chunksize=4), 1):
+                    if err:
+                        errors.append(err)
+                        print("ERROR", err, file=sys.stderr)
+                    if i % 200 == 0 or i == len(todo):
+                        el = time.monotonic() - t0
+                        print(f"  {i}/{len(todo)} runs, {el:.0f} s elapsed, ~{el / i * (len(todo) - i):.0f} s left",
+                              flush=True)
+        print(f"Simulation done in {time.monotonic() - t0:.0f} s, {len(errors)} errors")
+        if errors:
+            raise SystemExit("some runs failed (see above); re-run to retry them")
+
+    from .report import build_report
+    build_report(root, exp_cfg, only, seeds, git, sha)
+
+
+if __name__ == "__main__":
+    mp.freeze_support()
+    main()

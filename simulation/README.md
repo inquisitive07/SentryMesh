@@ -1,4 +1,4 @@
-# SentryMesh simulation (Phase 1: engine, Phase 2: correlation engine, Phase 3: 3D view)
+# SentryMesh simulation (Phase 1: engine, Phase 2: correlation engine, Phase 3: 3D view, Phase 4: evaluation)
 
 Scenario-driven simulator of a fenced perimeter with 8 sensor nodes (`sim_02`..`sim_09`). Each node publishes
 real MQTT alerts/heartbeats/status in the backend's exact formats, so the nodes show up on the existing dashboard.
@@ -150,3 +150,24 @@ Pick a scenario in the viewer and press Start (double-click starts directly; see
 | `sentrymesh/sim/control` | viewer | `{"cmd":"start","scenario":..,"seed":..}` / `{"cmd":"stop"}` |
 | `sentrymesh/system/incident`, `/watch` | correlator | confirmed (or weather-suppressed) / unconfirmed incidents (+ lat, lon, uncertainty_m) |
 | `sentrymesh/system/weather` (retained) | correlator | `{"environmental": bool}` |
+
+## Evaluation (`evaluation/`) - Phase 4
+From `simulation\` with the venv active (`pip install -r requirements.txt` adds matplotlib):
+- `python -m evaluation.run_all --quick` - 5 seeds per setting (680 runs, ~3-4 min on 8 cores)
+- `python -m evaluation.run_all` - full evaluation, seeds 101-150 (6800 runs, ~30 min). Resumable: run it again
+  after an interruption and finished runs are skipped. `--only E2,E6`, `--workers N`, `--force` (re-run all, e.g.
+  after committing so results record a clean commit), `--report-only` (tables/figures only), `--seeds tuning`.
+- Output `evaluation/results/`: `summary.md` (tables, mean ± 95% CI over seeds, Limitations), `E*/results.csv`
+  (one row per run x mode, with git commit + config sha), `figures/*.png`. Per-run logs in `E*/runs/` (gitignored).
+- Protocol: correlator tuning only on seeds 1-20; evaluation seeds 101-150; base config frozen in
+  `evaluation/frozen_config.yaml` (its sha is in every result). Sites: DJ Hostel and a generic 100 x 60 m rectangle
+  (scenarios mapped by relative arc length). Experiments in `evaluation/experiments.yaml` (E1 scenarios, E2 weather,
+  E3 node spacing, E4 node accuracy, E5 node failures, E6 wrong-guess confidence). Scoring rules: `evaluation/metrics.py`.
+
+### Offline backup view (no internet, no MQTT)
+`python -m evaluation.replay_view runs\<run>` writes `<run>\replay.html` (one self-contained file, 2D canvas) and
+opens it: fence, gate, cameras, nodes coloured by state, true actors with trails, WATCH / INCIDENT markers with
+track trails, weather banner, correlator log; Play/Pause (space), time and speed sliders. Works on `sim.run` folders
+and on evaluation run folders (e.g. `evaluation\results\E1\runs\dj_hostel\base\vehicle_at_gate\s101`).
+`replay.html#t=60` starts at 60 s, `#t=60&play` also plays. Make the demo-fallback pages before the demo
+(`--no-open`) and copy them anywhere: they need nothing else.

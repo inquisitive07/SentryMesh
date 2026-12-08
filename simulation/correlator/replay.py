@@ -25,42 +25,50 @@ def load_messages(run_dir: Path) -> list[tuple[float, str, str]]:
         return [(float(r["t"]), r["topic"], r["payload"]) for r in csv.DictReader(f)]
 
 
-def replay(run_dir: Path, config_path=DEFAULT_CONFIG, alerts_only: bool = False, quiet: bool = True,
-           out_name: str | None = None) -> dict:
-    run_dir = Path(run_dir)
-    cfg = correlator_config(load_yaml(run_dir / "config_used.yaml"), config_path, alerts_only)
-    meta_p = run_dir / "meta.json"
-    start = datetime.fromisoformat(json.load(open(meta_p))["start_utc"]) if meta_p.exists() else \
-        datetime(2026, 1, 1, tzinfo=timezone.utc)
+def run_correlator(cfg: dict, msgs: list[tuple[float, str, str]], start: datetime, on_emission=None) -> Correlator:
+    """Feed (t, topic, payload) messages through a new Correlator on the tick grid, then let open incidents close.
+    Calls on_emission(em) for every emission; returns the correlator (for incidents, tracks, stats)."""
     tick = float(cfg["node"]["tick_s"])
     nodes = NodeMap.from_config(cfg)
     cor = Correlator(cfg, nodes, lambda t: (start + timedelta(seconds=t)).isoformat(), tick)
-    msgs = load_messages(run_dir)
-    out_name = out_name or ("incidents_alerts_only.csv" if alerts_only else "incidents.csv")
-    out = IncidentCsv(run_dir / out_name)
     last = msgs[-1][0] if msgs else 0.0
     end = last + cor.window + cor.gap_hold + tick   # after the last message, let open incidents close normally
+    emit = on_emission or (lambda em: None)
     i, k = 0, 0
-    published = 0
-
-    def handle(ems):
-        nonlocal published
-        for em in ems:
-            out.write(em)
-            published += em["publish"]
-            if not quiet and (line := describe(em)):
-                print(line)
-
     while True:
         t = round(k * tick, 6)
         while i < len(msgs) and msgs[i][0] <= t + 1e-9:
             cor.on_message(msgs[i][0], msgs[i][1], msgs[i][2])
             i += 1
-        handle(cor.advance(t))
+        for em in cor.advance(t):
+            emit(em)
         k += 1
         if i >= len(msgs) and t >= last and (t >= end or all(inc.closed for inc in cor.incidents)):
             break
-    handle(cor.finish(t))
+    for em in cor.finish(t):
+        emit(em)
+    return cor
+
+
+def replay(run_dir: Path, config_path=DEFAULT_CONFIG, alerts_only: bool = False, quiet: bool = True,
+           out_name: str | None = None) -> dict:
+    run_dir = Path(run_dir)
+    cfg = correlator_config(load_yaml(run_dir / "config_used.yaml"), config_path, alerts_only)
+    meta_p = run_dir / "meta.json"
+    start = datetime.fromisoformat(json.load(open(meta_p))["start_utc"]) if meta_p.exists() else         datetime(2026, 1, 1, tzinfo=timezone.utc)
+    msgs = load_messages(run_dir)
+    out_name = out_name or ("incidents_alerts_only.csv" if alerts_only else "incidents.csv")
+    out = IncidentCsv(run_dir / out_name)
+    published = 0
+
+    def handle(em):
+        nonlocal published
+        out.write(em)
+        published += em["publish"]
+        if not quiet and (line := describe(em)):
+            print(line)
+
+    cor = run_correlator(cfg, msgs, start, handle)
     out.close()
     return {"incidents_csv": str(out.path), "rows": out.rows, "published": published,
             "incidents": len(cor.incidents), "tracks": len(cor.tracker.tracks),
