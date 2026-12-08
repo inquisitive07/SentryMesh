@@ -651,13 +651,16 @@ def build_report(root: Path, exp_cfg: dict, only=None, seeds=None, git=None, sha
             build_key_results(root, all_rows, all_ev, sites, seeds, sim_git, score_git, sha, Path(frozen).name),
             encoding="utf-8")
     # v1 vs v2 side by side (Phase 4b) when both evaluation folders have results for these seeds
-    from .compare_v2 import ROOTS, build_comparison
+    from .compare_v2 import ROOTS, build_comparison_pair
     if Path(root).resolve() in {r.resolve() for r in ROOTS.values()} and seeds == list(range(lo, hi + 1)):
-        cmp_md = build_comparison(seeds)
+        cmp_md, cmp_short = build_comparison_pair(seeds)
         if cmp_md:
-            for name in ("summary.md", "key_results.md") if not only else ("summary.md",):
+            parts = {"summary.md": cmp_md}
+            if not only:
+                parts["key_results.md"] = cmp_short   # findings only (one page)
+            for name, md_part in parts.items():
                 p = root / name
-                p.write_text(p.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + cmp_md, encoding="utf-8")
+                p.write_text(p.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + md_part, encoding="utf-8")
             (ROOTS["v2"] / "v1_vs_v2.md").write_text(cmp_md, encoding="utf-8")
     print(f"Wrote {root / 'summary.md'}, key_results.md, results.csv per experiment, figures in {figs}")
 
