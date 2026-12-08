@@ -87,6 +87,13 @@ signal:
     gust_tau_s: 4.0        # CAL: correlation time of the shared gust process
     gust_std: 0.35         # CAL: relative std of the shared gust process
     node_variation_std: 0.25   # CAL: relative per-node, per-tick variation
+    nonuniform:              # spatially non-uniform weather (sim/signal.py NonUniformWeather); off = uniform
+      enabled: false         # E2N (evaluation/experiments.yaml) turns it on with these same values
+      front_speed_m_s: 5.0   # CAL: gust fronts cross the site at about the wind speed (random direction per run)
+      shelter_std_db: 3.0    # CAL: per-node wind exposure spread (walls, trees, buildings)
+      patch_std: 0.5         # CAL: relative spread of rain intensity between rain patches
+      patch_size_m: 80.0     # CAL: rain patch wavelength
+      patch_drift_m_s: 2.0   # CAL: rain patches drift with the wind at this speed
 
 telemetry:
   # Sim nodes publish sentrymesh/<id>/telemetry every tick:

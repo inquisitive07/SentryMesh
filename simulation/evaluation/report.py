@@ -48,7 +48,7 @@ def load_rows(root: Path, exp: str, seeds: set[int], sha: str) -> list[dict]:
     rows = []
     for p in sorted((root / exp / "runs").rglob("result.json")):
         r = json.loads(p.read_text(encoding="utf-8"))
-        if r["seed"] not in seeds or r["config_sha"] != sha:
+        if r["seed"] not in seeds or r["config_sha"].split("+")[0] != sha:
             continue
         for mode in MODES + WATCH_MODES:
             if mode not in r["modes"]:
@@ -71,7 +71,7 @@ def load_event_rows(root: Path, exp: str, seeds: set[int], sha: str) -> list[dic
     rows = []
     for p in sorted((root / exp / "runs").rglob("result.json")):
         r = json.loads(p.read_text(encoding="utf-8"))
-        if r["seed"] not in seeds or r["config_sha"] != sha:
+        if r["seed"] not in seeds or r["config_sha"].split("+")[0] != sha:
             continue
         for mode, m in r["modes"].items():
             for eid, ev in m["per_event"].items():
@@ -294,8 +294,9 @@ LIMITATIONS = """## Limitations
     detection there, more on the rectangle (wider spacing), with alerts only, and with failed nodes (E5): the
     correlator flags coverage gaps but cannot recover what a dead node did not hear.
   - Two intruders close together merge into one incident.
-- **Weather is spatially uniform** in the model, so both sites (8 nodes, same seeds) get identical raw weather
-  alerts in E2/E6; only the correlated numbers differ.
+- **Weather:** E2/E6 use spatially uniform weather (both sites then get identical raw weather alerts per seed). E2N
+  adds a non-uniform model (travelling gusts, per-node shelter, patchy rain) whose constants are guesses, not
+  measurements; real weather can be patchier or more correlated than either model.
 - **Scoring choices** (see `evaluation/metrics.py`): an alarm matches an intrusion within 2 baseline node spacings
   along the fence and 5 s; localisation error is measured along the fence (arc length), not in 2D. Two carry-over
   rules (found in Phase 4, both had inflated correlated detection): an incident's closing message never counts, and
@@ -372,6 +373,13 @@ def build_key_results(root: Path, all_rows: dict, all_ev: dict, sites, seeds, si
                    f"false alarms/h from raw node alerts -> {f(a[d + ('alerts_only',)], 'false_alarms_per_h')} with "
                    f"alerts-only correlation -> {f(a[d + ('alerts_telemetry',)], 'false_alarms_per_h')} with "
                    f"alerts + telemetry [{f(a[r + ('alerts_telemetry',)], 'false_alarms_per_h')}].")
+    if have("E2N"):
+        a = aggregate(all_rows["E2N"], ("site", "scenario", "mode"))
+        d, r = ("dj_hostel", "storm_30min"), ("rect_100x60", "storm_30min")
+        out.append(f"   With non-uniform weather (E2N: travelling gusts, sheltered nodes, patchy rain; same seeds): "
+                   f"{f(a[d + ('raw',)], 'false_alarms_per_h')} raw -> {f(a[d + ('alerts_only',)], 'false_alarms_per_h')} "
+                   f"alerts-only -> {f(a[d + ('alerts_telemetry',)], 'false_alarms_per_h')} alerts + telemetry "
+                   f"[{f(a[r + ('raw',)], 'false_alarms_per_h')} -> {f(a[r + ('alerts_telemetry',)], 'false_alarms_per_h')}].")
     if have("E6"):
         a = aggregate(all_rows["E6"], ("site", "value", "mode"))
         k = ("dj_hostel", 1.0)
@@ -464,7 +472,8 @@ def build_report(root: Path, exp_cfg: dict, only=None, seeds=None, git=None, sha
           "alarm. False alarms = alarms (alerts, or confirmed incidents) that match no intrusion. Latency = first "
           "matching alarm - event start. Localisation error = distance along the fence. `-` = not defined "
           "(e.g. no intrusion in the scenario). An incident already open when an event starts is credited with "
-          "that event only by new support more than 5 s after its start (no carry-over credit).",
+          "that event only if the sensors produced evidence of it, or the incident is still open (not predicted) "
+          "more than 5 s after its start (no carry-over credit).",
           ""]
     for exp in exps:
         e = exp_cfg["experiments"][exp]
@@ -507,6 +516,26 @@ def build_report(root: Path, exp_cfg: dict, only=None, seeds=None, git=None, sha
                              "Operator load: raw alerts vs confirmed incidents per run", note,
                              cat_label=lambda s: SC_2LINE.get(s, SC_SHORT.get(s, s)))
             md += ["![](figures/E1_localisation_error.png)", "", "![](figures/E1_alarms_per_run.png)", ""]
+        elif exp == "E2N":
+            agg = aggregate(rows, ("site", "scenario", "mode"))
+            uni = aggregate(all_rows.get("E2") or load_rows(root, "E2", seedset, sha), ("site", "scenario", "mode"))
+            body = []
+            for site in sites:
+                for sc in e["scenarios"]:
+                    for mode in MODES:
+                        a, u = agg.get((site, sc, mode)), uni.get((site, sc, mode))
+                        if a:
+                            body.append([_site(site), SC_SHORT.get(sc, sc), MODE_SHORT[mode],
+                                         "-" if u is None else c(u, "false_alarms_per_h", 1),
+                                         c(a, "false_alarms_per_h", 1), c(a, "false_alarms")])
+            md += [E2N_NOTE, "",
+                   md_table(["Site", "Condition", "Mode", "FA/h uniform (E2)", "FA/h non-uniform (E2N)",
+                             "False alarms / run (E2N)"], body), ""]
+            fig_grouped_bars(figs / "E2N_weather_false_alarms.png", agg, sites, e["scenarios"], "false_alarms_per_h",
+                             "False alarms per hour",
+                             "False alarms per hour, non-uniform weather (no intruders)", note,
+                             cat_label=lambda s: SC_SHORT.get(s, s))
+            md += ["![](figures/E2N_weather_false_alarms.png)", ""]
         elif exp in ("E2", "E6"):
             key = "scenario" if exp == "E2" else "value"
             agg = aggregate(rows, ("site", key, "mode"))
@@ -608,6 +637,13 @@ def build_report(root: Path, exp_cfg: dict, only=None, seeds=None, git=None, sha
         (root / "key_results.md").write_text(
             build_key_results(root, all_rows, all_ev, sites, seeds, sim_git, score_git, sha), encoding="utf-8")
     print(f"Wrote {root / 'summary.md'}, key_results.md, results.csv per experiment, figures in {figs}")
+
+
+E2N_NOTE = """Same scenarios, seeds and frozen correlator as E2; only the simulated weather is non-uniform
+(`config.yaml` `signal.environment.nonuniform`, all constants uncalibrated): gust fronts cross the site with the
+wind at 5 m/s in a random direction per run, so each gust reaches the nodes one after another along the fence; each
+node has a fixed shelter factor (3 dB spread); rain falls in patches (80 m, ±50%) drifting at 2 m/s. Total weather
+energy matches the uniform model, so the change is only where and when it hits. Uniform-weather columns are E2's."""
 
 
 E3_PLACEMENT_NOTE = """**Placement artefact in E3 (diagnosed).** E3 keeps the scenario events fixed and places the nodes at

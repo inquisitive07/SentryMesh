@@ -9,6 +9,7 @@ Output: evaluation/results/ (evaluation seeds 101-150), results_quick/ (--quick)
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import multiprocessing as mp
 import os
@@ -31,12 +32,20 @@ def seeds_for(exp_cfg: dict, seed_set: str, quick: bool) -> list[int]:
     return seeds[: int(exp_cfg["seeds"]["quick"])] if quick else seeds
 
 
+SIM_OVERRIDE_KEYS = {"signal"}     # what an experiment may change on top of the frozen config (never the correlator)
+
+
 def build_jobs(exp_cfg: dict, only: set[str] | None, seeds: list[int], root: Path, git: str, sha: str) -> list[dict]:
     jobs = []
     for exp, e in exp_cfg["experiments"].items():
         if only and exp not in only:
             continue
         sweep = e.get("sweep") or {"param": None, "values": [None]}
+        ov = e.get("sim_overrides") or {}
+        bad = set(ov) - SIM_OVERRIDE_KEYS
+        if bad:
+            raise ValueError(f"{exp}: sim_overrides may only change {sorted(SIM_OVERRIDE_KEYS)}, not {sorted(bad)}")
+        job_sha = sha + ("+" + hashlib.sha1(json.dumps(ov, sort_keys=True).encode()).hexdigest()[:8] if ov else "")
         for site, spec in exp_cfg["sites"].items():
             for value in sweep["values"]:
                 for sc in e["scenarios"]:
@@ -44,7 +53,8 @@ def build_jobs(exp_cfg: dict, only: set[str] | None, seeds: list[int], root: Pat
                         jobs.append({"exp": exp, "site": site, "site_spec": spec or {}, "param": sweep["param"],
                                      "value": value, "scenario": sc, "seed": seed, "out_root": str(root),
                                      "inline": exp_cfg.get("inline_scenarios") or {}, "match": exp_cfg["match"],
-                                     "failure_window": exp_cfg["failure_window_s"], "git": git, "config_sha": sha})
+                                     "failure_window": exp_cfg["failure_window_s"], "git": git, "config_sha": job_sha,
+                                     "sim_overrides": ov})
     return jobs
 
 

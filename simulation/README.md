@@ -46,7 +46,9 @@ A scenario can also set `node_failures`, `cctv_outages` and `config_overrides` (
 - World: closed polyline perimeter (the active site's fence; fallback 100 x 60 m rectangle), gate by arc length or
   by side, nodes evenly spaced by count or spacing.
 - Signal, per node and channel (vibration, acoustic): `source x A(d) + noise`, `A(d) = (d0/max(d,d0))^n * exp(-alpha d)`.
-  Per-node noise floor; wind/rain add shared, gusty noise to every node. SNR in dB vs. the node's nominal floor.
+  Per-node noise floor; wind/rain add shared, gusty noise to every node (default), or with
+  `signal.environment.nonuniform.enabled` gusts that travel across the site, per-node shelter and patchy rain.
+  SNR in dB vs. the node's nominal floor.
 - Node, every 0.5 s: detect if SNR > threshold on either channel; class drawn from the confusion matrix row of the
   strongest source (animal -> walk_run, wind/rain -> normal_noise); confidence rises with SNR, lower when wrong.
   Alert gate = real node's: same non-noise class on 2 consecutive ticks, confidence >= 0.5, 3 s cooldown per class.
@@ -113,7 +115,9 @@ Shows the simulation and the correlator live in 3D at the configured site. It ad
 | 5 | `cd simulation && python -m correlator.run` | correlator (incidents, watch, weather state) |
 | 6 | `cd simulation\viewer && npm run dev` | 3D view http://localhost:5174 |
 
-Or run `simulation\start_demo.bat`, which opens all six windows. Optionally, also start node_01's bridge (`ml/live_mic_bridge.py`).
+Or run `simulation\start_demo.bat`, which opens all six windows. Optionally, also start node_01's bridge (`ml/live_mic_bridge.py`;
+it now also publishes telemetry in the sim nodes' format). Live test with the real node: `LIVE_TEST.md`;
+afterwards `python -m correlator.live_summary runs\live_<timestamp>`.
 Pick a scenario in the viewer and press Start (double-click starts directly; seed box below). The dashboard shows the same sim alerts at the same time.
 
 ### What you see
@@ -154,16 +158,20 @@ Pick a scenario in the viewer and press Start (double-click starts directly; see
 ## Evaluation (`evaluation/`) - Phase 4
 From `simulation\` with the venv active (`pip install -r requirements.txt` adds matplotlib):
 - `python -m evaluation.run_all --quick` - 5 seeds per setting (680 runs, ~3-4 min on 8 cores)
-- `python -m evaluation.run_all` - full evaluation, seeds 101-150 (6800 runs, ~30 min). Resumable: run it again
+- `python -m evaluation.run_all` - full evaluation, seeds 101-150 (9200 runs, ~1 h with 4 workers). Resumable: run it again
   after an interruption and finished runs are skipped. `--only E2,E6`, `--workers N`, `--force` (re-run all, e.g.
   after committing so results record a clean commit), `--rescore` (re-score saved logs with the current metrics,
-  ~2 min), `--report-only` (tables/figures only), `--seeds tuning`.
-- Output `evaluation/results/`: `summary.md` (tables, mean ± 95% CI over seeds, Limitations), `E*/results.csv`
+  ~5 min), `--report-only` (tables/figures only), `--seeds tuning`. Results record the git commit; it is marked
+  `-dirty` only if code/scenario/experiment files differ from it (generated outputs are ignored).
+- Output `evaluation/results/`: `key_results.md` (one page), `summary.md` (tables, mean ± 95% CI over seeds,
+  Limitations), `E*/events_results.csv` (per event), `E*/results.csv`
   (one row per run x mode, with git commit + config sha), `figures/*.png`. Per-run logs in `E*/runs/` (gitignored).
 - Protocol: correlator tuning only on seeds 1-20; evaluation seeds 101-150; base config frozen in
   `evaluation/frozen_config.yaml` (its sha is in every result). Sites: DJ Hostel and a generic 100 x 60 m rectangle
   (scenarios mapped by relative arc length). Experiments in `evaluation/experiments.yaml` (E1 scenarios, E2 weather,
-  E3 node spacing, E4 node accuracy, E5 node failures, E6 wrong-guess confidence). Scoring rules: `evaluation/metrics.py`.
+  E2N non-uniform weather, E3 node spacing (E3R: random node layout per seed), E4 node accuracy, E5 node failures,
+  E6 wrong-guess confidence). Experiments may override simulation constants only (`sim_overrides`), never the
+  correlator. Scoring rules: `evaluation/metrics.py`.
 
 ### Offline backup view (no internet, no MQTT)
 `python -m evaluation.replay_view runs\<run>` writes `<run>\replay.html` (one self-contained file, 2D canvas) and

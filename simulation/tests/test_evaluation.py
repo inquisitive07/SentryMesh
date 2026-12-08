@@ -224,3 +224,62 @@ def test_run_job_and_replay_view(tmp_path):
     d = build_data(run)
     assert d["frames"] >= 60 and "climb" in d["actors"] and len(d["states"]) == 8
     assert any(row[7] == 1 for row in d["incidents"])         # a confirmed incident to show
+
+
+# --- non-uniform weather (E2N) -------------------------------------------------------------------
+def _nu_model(enabled=True, seed=3):
+    from sim.events import Event
+    from sim.signal import SignalModel
+    from sim.world import World
+    cfg = load_yaml(FROZEN)
+    nu = dict(load_yaml(EXPERIMENTS)["experiments"]["E2N"]["sim_overrides"]["signal"]["environment"]["nonuniform"])
+    nu["enabled"] = enabled
+    cfg["signal"]["environment"]["nonuniform"] = nu
+    w = World(cfg)
+    return SignalModel(cfg, w, np.random.default_rng(seed)), Event("wind", "wind", 0.0, 1e9)
+
+
+def test_nonuniform_weather_values_match_config_yaml():
+    from pathlib import Path
+    main = load_yaml(Path(FROZEN).parent.parent / "config.yaml")["signal"]["environment"]["nonuniform"]
+    e2n = load_yaml(EXPERIMENTS)["experiments"]["E2N"]["sim_overrides"]["signal"]["environment"]["nonuniform"]
+    assert main["enabled"] is False and e2n["enabled"] is True
+    assert {k: v for k, v in main.items() if k != "enabled"} == {k: v for k, v in e2n.items() if k != "enabled"}
+
+
+def test_nonuniform_off_keeps_uniform_random_stream():
+    """Disabled (or absent) non-uniform block: the signal model draws exactly the same numbers as before."""
+    from sim.signal import SignalModel
+    from sim.world import World
+    cfg = load_yaml(FROZEN)
+    assert "nonuniform" not in cfg["signal"]["environment"]
+    a, ev = _nu_model(enabled=False)
+    b = SignalModel(cfg, World(cfg), np.random.default_rng(3))
+    for t in np.arange(0, 20, 0.5):
+        assert np.array_equal([x.snr_db for x in a.step(t, [ev])], [x.snr_db for x in b.step(t, [ev])])
+
+
+def test_nonuniform_gusts_travel_and_shelter_is_normalised():
+    m, ev = _nu_model()
+    nu = m.nu
+    assert nu.enabled and abs(np.mean(nu.shelter ** 2) - 1.0) < 1e-9 and nu.shelter.std() > 0
+    far, near = int(np.argmax(nu.lag)), int(np.argmin(nu.lag))
+    lag = int(nu.lag[far] - nu.lag[near])
+    assert lag > 0
+    seen = []
+    for k in range(lag + 5):
+        seen.append(nu.factor(ev, k * nu.dt) / nu.shelter)       # pure gust value per node
+    for k in range(lag, lag + 5):                                 # the far node sees what the near node saw `lag` ticks ago
+        assert seen[k][far] == pytest.approx(seen[k - lag][near])
+
+
+def test_sim_overrides_only_simulation_and_marked_in_config_sha(tmp_path):
+    from evaluation.run_all import build_jobs
+    exp = load_yaml(EXPERIMENTS)
+    jobs = build_jobs(exp, {"E2", "E2N"}, [101], tmp_path, "g", "abc")
+    shas = {j["exp"]: j["config_sha"] for j in jobs}
+    assert shas["E2"] == "abc" and shas["E2N"].startswith("abc+")
+    bad = {**exp, "experiments": {"X": {"title": "x", "scenarios": ["quiet_30min"],
+                                        "sim_overrides": {"correlator": {"incident": {}}}}}}
+    with pytest.raises(ValueError):
+        build_jobs(bad, None, [101], tmp_path, "g", "abc")

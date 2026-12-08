@@ -21,7 +21,7 @@ import yaml
 
 from correlator.output import INCIDENT_COLS, incident_row
 from correlator.replay import run_correlator
-from sim.engine import Simulation
+from sim.engine import Simulation, deep_merge
 from sim.run import ALERT_COLS, EVENT_COLS, SCENARIO_DIR, TICK_COLS
 from sim.world import World
 
@@ -42,14 +42,19 @@ def file_sha(p: Path) -> str:
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()[:12]
 
 
+# Code and inputs that determine a result: a change here (tracked or a new file) marks the commit "-dirty".
+# Generated outputs (results folders, run logs, caches) never do, even while run_all is writing them.
+DIRTY_PATHS = ("simulation/sim", "simulation/correlator", "simulation/scenarios", "simulation/evaluation",
+               ":(exclude,glob)simulation/evaluation/results*/**", ":(exclude,glob)simulation/runs/**",
+               ":(exclude,glob)**/__pycache__/**", ":(exclude,glob)simulation/evaluation/**/*.md")
+
+
 def git_commit() -> str:
     try:
         root = EVAL_DIR.parent.parent
         h = subprocess.run(["git", "rev-parse", "--short=10", "HEAD"], cwd=root, capture_output=True, text=True,
                            check=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain", "--", "simulation/sim", "simulation/correlator",
-                                "simulation/evaluation/*.py",
-                                "simulation/evaluation/*.yaml", "simulation/evaluation/*.html"], cwd=root, capture_output=True,
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", *DIRTY_PATHS], cwd=root, capture_output=True,
                                text=True).stdout.strip()
         return h + ("-dirty" if dirty else "")
     except (OSError, subprocess.CalledProcessError):
@@ -220,6 +225,8 @@ def run_job(job: dict) -> dict:
     cfg, src, dst = site_config(base, job["site_spec"])
     sc = remap_scenario(load_scenario(job["scenario"], job["inline"]), src, dst)
     cfg, sc = apply_setting(job["param"], job["value"], cfg, sc, job["seed"], job["failure_window"])
+    if job.get("sim_overrides"):
+        cfg = deep_merge(cfg, job["sim_overrides"])
 
     sim = Simulation(cfg, sc, seed=job["seed"])
     sim.start(START)

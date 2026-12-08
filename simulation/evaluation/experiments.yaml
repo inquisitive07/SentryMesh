@@ -54,6 +54,16 @@ experiments:
   E2:
     title: Weather false alarms (30 simulated minutes per run)
     scenarios: [quiet_30min, storm_30min, wind_only_30min, rain_only_30min]
+  E2N:
+    title: Weather false alarms, non-uniform weather (travelling gusts, shelter, patchy rain)
+    # same scenarios and seeds as E2; only the simulated weather changes (sim_overrides may touch the simulation
+    # only, never the correlator or the node classifier). Values = config.yaml signal.environment.nonuniform.
+    scenarios: [quiet_30min, storm_30min, wind_only_30min, rain_only_30min]
+    sim_overrides:
+      signal:
+        environment:
+          nonuniform: {enabled: true, front_speed_m_s: 5.0, shelter_std_db: 3.0, patch_std: 0.5,
+                       patch_size_m: 80.0, patch_drift_m_s: 2.0}
   E3:
     title: Node spacing
     scenarios: [intruder_walk_along_fence, intruder_climb_at_one_point, vehicle_at_gate, digging_near_post]

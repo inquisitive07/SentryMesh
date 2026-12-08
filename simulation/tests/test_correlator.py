@@ -318,3 +318,30 @@ def test_replay_is_deterministic_and_climb_is_one_confirmed_incident(tmp_path):
     assert r["confirmed_incidents"] == 1 and r["false_confirmed_incidents"] == 0
     spacing = NodeMap.from_config(REAL_CFG).spacing
     assert r["loc_error_mean_m"] < spacing / 2   # half a node spacing
+
+
+def test_live_summary_reads_session(tmp_path, capsys):
+    import csv
+    import json
+    from correlator import live_summary
+    from correlator.output import INCIDENT_COLS
+    with open(tmp_path / "messages.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["t", "timestamp", "topic", "payload"])
+        for i in range(10):
+            tel = {"node_id": "node_01", "timestamp": "x", "vib_level": -40.0, "aud_level": -40.0 + i,
+                   "noise_floor": -40.0, "top_class": "walk_run" if i > 7 else "normal_noise",
+                   "top_conf": 0.9 if i > 7 else None}
+            w.writerow([i * 0.5, "x", "sentrymesh/node_01/telemetry", json.dumps(tel)])
+            w.writerow([i * 0.5, "x", "sentrymesh/sim_02/telemetry", json.dumps({**tel, "node_id": "sim_02"})])
+        w.writerow([4.5, "x", "sentrymesh/node_01/alert", json.dumps(
+            {"node_id": "node_01", "timestamp": "x", "class": "walk_run", "confidence": 0.9, "verified": False})])
+    with open(tmp_path / "incidents.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, INCIDENT_COLS)
+        w.writeheader()
+        w.writerow({**{k: "" for k in INCIDENT_COLS}, "t": 4.5, "incident_id": "INC-1", "class": "walk_run",
+                    "position_m": 26.3, "nodes": "node_01;sim_02", "confirmed": "1"})
+    live_summary.main([str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "node_01 telemetry: 10 messages" in out and "'walk_run': 2" in out
+    assert "node_01 alerts: 1" in out and "INC-1" in out and "CONFIRMED" in out
