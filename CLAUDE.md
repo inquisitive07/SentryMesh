@@ -62,3 +62,4 @@ in `simulation/`, built in phases, each phase in a NEW conversation.
 ## Known issues / TODO
 ## Notes for the next phase
 - Never kill processes by name (e.g. taskkill /IM chrome.exe). Only stop processes you started, by their PID.
+- For runs longer than ~2 minutes (evaluation, rescore), do not run them yourself: give me the exact cmd commands and wait for me to paste the output.

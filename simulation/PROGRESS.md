@@ -2,15 +2,17 @@
 ## Status
 - Phase 1: done (2026-12-04) | Phase 2: done (2026-12-04) | Phase 3: done (2026-12-04; follow-up 2026-12-08: real site,
   multi-site config, viewer fixes/performance/UX) | Phase 4: done 2026-12-08 (+ follow-up: two-way detection,
-  per-scenario FA, E3R placement check, key_results.md; 8800 runs) | Phase 5: not started
+  per-scenario FA, E3R placement check, key_results.md; additions: E2N non-uniform weather, node_01 telemetry,
+  live test steps; 9200 runs) | Phase 5: not started
 
 ## How to run (current)
 From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simulation\requirements.txt` (once).
-- Tests: `cd simulation && python -m pytest -q` (54 tests: 12 sim + 16 correlator + 9 geo/serve/sites + 17 evaluation)
+- Tests: `cd simulation && python -m pytest -q` (59 tests: 12 sim + 17 correlator + 9 geo/serve/sites + 21 evaluation)
 - Evaluation: `python -m evaluation.run_all [--quick] [--only E1,E2] [--force] [--rescore] [--report-only] [--workers N]`
-  (quick 680 runs ~3.5 min; full 6800 runs ~28 min with 7 workers, ~50 min with 4; resumable; `--rescore` = re-score
+  (quick ~3.5 min; full 9200 runs ~1 h with 4 workers (E2N alone 400 runs ~15 min); resumable; `--rescore` = re-score
   saved logs with the current metrics, ~5 min) -> `evaluation/results/summary.md`, `key_results.md` (one page),
   `E*/results.csv`, `E*/events_results.csv` (per event), `figures/`. `--only` limits simulation; the report is always complete
+- Live test with the real node: `LIVE_TEST.md`; then `python -m correlator.live_summary runs\live_<timestamp>`
 - Offline backup view: `python -m evaluation.replay_view runs\<run>` -> `<run>\replay.html` (`#t=60&play`)
 - Sites: `python -m sim.sites --list`; `python -m sim.sites <lat> <lon>` -> which site the point is in
 - Demo: `simulation\start_demo.bat` (6 windows) or by hand, see README "Demo run order":
@@ -30,12 +32,14 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
 - `sim/geo.py`: GeoFrame, sites/active_site/ccw_corners/fence_latlon, `site_at` (point in polygon), `frame_from_config`, `local_perimeter`, `camera_center`
 - `sim/world.py`: World: perimeter (active site / perimeter_latlon / rectangle), gate by s or side (`side_midpoint_s`), nodes, cameras
 - `sim/sites.py`: CLI: list sites, which site a lat/lon is in
-- `sim/events.py`, `sim/signal.py`, `sim/node.py`, `sim/publisher.py`: events, signal model, nodes (+telemetry), MQTT
+- `sim/events.py`, `sim/signal.py`, `sim/node.py`, `sim/publisher.py`: events, signal model (+ NonUniformWeather), nodes (+telemetry), MQTT
 - `sim/engine.py`: Simulation, RecordingPublisher (-> `StepResult.messages`), `run_headless`, `deep_merge`
 - `sim/run.py`: batch CLI + `RunLog` (run folder writer shared with serve)
 - `sim/serve.py`: live service: idle nodes, control topic, layout/state/truth topics, PersistentPublisher
 - `scenarios/*.yaml`: 9 scenarios
-- `correlator/*.py`: nodes, messages, weather, tracking, engine (Correlator), output, run (live), replay, score
+- `correlator/*.py`: nodes, messages, weather, tracking, engine (Correlator), output, run (live), replay, score,
+  live_summary (report of a live session: per-node messages, node_01 telemetry/alerts/incidents)
+- `LIVE_TEST.md`: steps for the live test (real node_01 bridge + sim.serve + correlator.run) and what to report
 - `viewer/`: Vite + plain JS + CesiumJS + mqtt.js. `src/main.js` (wiring, run clearing, camera presets/limits/keys,
   site click), `render.js` (render-on-demand Animator), `scene.js` (terrain, tiles, perf/sharpness settings),
   `site.js` (layout geometry, fencePath, fence, gate, other sites, cameras, labelStyle, insidePolygon), `nodes.js`
@@ -51,7 +55,8 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
 - `tests/test_sim.py`, `test_correlator.py`, `test_geo_serve.py`, `test_evaluation.py`, `geometry.py` (fixed 320 m test rectangle); `README.md`
 - Phase 4 small refactors (output identical, checked byte for byte): `correlator/replay.py` `run_correlator()`,
   `correlator/output.py` `incident_row()`; `requirements.txt` + matplotlib; `.gitignore` eval run logs
-- Outside simulation/ (asked for): `frontend/src/components/FenceLine.jsx` (labels readable with 10+ nodes)
+- Outside simulation/ (asked for): `frontend/src/components/FenceLine.jsx` (labels readable with 10+ nodes);
+  `..\ml\live_mic_bridge.py` (NOT in this git repo; backup `live_mic_bridge.py.bak`): + telemetry, `--no-telemetry`
 
 ## Results
 Phase 4 (`evaluation/results/key_results.md` / `summary.md`, seeds 101-150, mean ± 95% CI; corr. = alerts+telemetry;
@@ -64,8 +69,9 @@ DJ Hostel [rectangle]):
   E5 3 failed nodes: corr. 0.78 vs raw 0.85 [0.55 vs 0.72].
 - E3R (random layout): rect detection corr. 0.61 -> 0.97, latency 14.2 -> 4.4 s from 6 to 16 nodes (monotone);
   E3's raw 0.86 at 10-12 nodes and the 32 m latency spike were placement artefacts of the fixed layout.
-Phase 3 live check 2026-12-08: viewer OK on the real hostel boundary (details in git history, commit 304d237).
-30 fps on the integrated-GPU laptop not yet measured (open `?debug=1`).
+- E2N non-uniform weather (storm, FA/h): raw 23.9 [27.3] (uniform 11.1), alerts-only 1.7 [2.4], alerts+tel. 3.0 [4.0]
+  (uniform 0.0): telemetry mode now worse than alerts-only; exposed/gust-hit nodes pass the local-peak test. Not retuned.
+Phase 3 live check 2026-12-08: viewer OK on the real site (commit 304d237); 30 fps not yet measured (`?debug=1`).
 
 ## Decisions (with reason)
 Phases 1-2 (unchanged): confusion 0.80 diagonal (never tuned up); telemetry uses no RNG; messages.csv = replay input;
@@ -83,26 +89,15 @@ Phase 3:
   truth; `--no-session-reset` disables it.
 - Uncertainty radius: spacing/2 with one localising node, spacing/4 with several; grows while predicting.
 Follow-up (2026-12-08):
-- Sites: `geo.sites` list + `geo.active_site` (DJ Hostel; industry and RVCE campus have `corners: null` until
-  surveyed). Corners in any winding are put counter-clockwise (so positive fence offsets stay inside, no world.py
-  orientation logic); frame origin = first CCW corner (DJ Hostel: SW corner, s = 0, south side first like the old
-  rectangle). Gate by side (`side_midpoint_s`: segment whose outward normal faces that way). Only the active site is
-  simulated; other sites are drawn and used for the "which site" lookup.
+- Sites: `geo.sites` + `geo.active_site` (DJ Hostel; industry/RVCE `corners: null`). Corners put counter-clockwise
+  (positive offsets inside); origin = first CCW corner (DJ: SW, s = 0); gate by side. Only the active site is simulated.
 - Scenarios scaled by 210.2/320 and kept on the same named side / same node relation (climb moved to s = 86 so it
   stays on the short east side); waypoints recomputed with `fence_offset_point`. node_01 at s = 26.3 (sim_02/03 midway).
 - Correlator unit tests use a fixed rectangle (`tests/geometry.py`) so their hand-computed numbers do not depend on
   the deployment site; scenario tests use the real config. Climb loc-error test = half the real spacing (13.1 m).
-- Viewer heights: Google tiles are 21 m above World Terrain here; median (tiles - terrain) at corners/nodes/gate is
-  added to every height (robust to a tree over one sample). Polylines also get depthFailMaterial.
-- Rendering: requestRenderMode + maximumRenderTimeChange 1 s; `render.js` Animator requests frames only while
-  pulses, gap blink, marker glide, actors, rain, follow or a camera flight are active; telemetry batched to 4 Hz;
-  node/incident/camera colours set on change (no per-frame colour callbacks). Tiles SSE 24, cache 256 MB (Google
-  default 1.5 GB), globe SSE 3, no shadows; rain 600/s x 1.0 s in 150 m.
-- Node offline = status topic OR sim/truth offline_nodes (truth is viewer-only; the correlator still never sees it).
-- Labels rasterised at 2x, scale 0.5; node 260 m / camera 400 m / actor 250 m hide distance; gap label below fence.
-- Map click: ray vs a horizontal plane at site ground height (bare ellipsoid was 3.5 km off: campus ~900 m up).
-- Render errors restart the render loop (a Cesium ellipse-axis race once stopped rendering; fixed at the source too).
-- No static-copy Vite plugin: `scripts/copy-cesium.mjs` (postinstall/predev/prebuild) copies Cesium assets.
+- Viewer: heights = terrain + median (tiles - terrain) offset; render-on-demand (`render.js` Animator, telemetry
+  batched 4 Hz, colours set on change, tiles SSE 24 / 256 MB cache); node offline = status topic or sim/truth;
+  map click = ray vs plane at site height; render errors restart the loop; Cesium assets via `scripts/copy-cesium.mjs`.
 
 Phase 4 (2026-12-08):
 - Evaluation is headless and in memory: sim -> messages -> `run_correlator` twice (alerts only; alerts+telemetry), no
@@ -120,6 +115,16 @@ Phase 4 (2026-12-08):
   own RNG) instead of moving the events: same relative randomisation, keeps the gate/camera meaning of scenarios.
 - Aggregation per seed first (pooling scenarios in E3-E5), then mean ± 95% Student-t CI over seeds.
 - Rectangle site: scenarios, gate, cameras, node offset mapped by relative arc length, same distance from the fence.
+- E2N weather model (`signal.environment.nonuniform`, off by default, all CAL): gusts = the shared gust process
+  delayed by a front crossing the site at 5 m/s (random direction), per-node shelter (3 dB, mean power 1), patchy
+  rain (80 m cells, ±50%, drifting 2 m/s). Same total energy as uniform, own RNG stream: with it off the sim is
+  bit-identical (checked against the stored E2 runs). Turned on per experiment via `sim_overrides` (only `signal`
+  allowed, never correlator/classifier); results then carry config_sha `<frozen sha>+<overrides hash>`.
+- Provenance: `-dirty` only for changes in sim/, correlator/, scenarios/, evaluation/ code/yaml; results folders, run
+  logs, caches and evaluation .md are excluded (they change during a run).
+- node_01 telemetry (bridge): aud_level = mic RMS dBFS, noise_floor = mic calibration RMS dBFS, vib_level = piezo dB
+  over its own calibration RMS + the same floor, so excess = rise over each channel's own quiet level (the correlator
+  and viewer only use level - noise_floor). Quiet windows: normal_noise, top_conf null (like an idle sim node).
 - Real node_01 dropped from evaluation (not simulated). E5 failures: random nodes, random time 5-40 s, own RNG.
 - Run logs gzipped (events, ticks, alerts, incidents) in `evaluation/results/E*/runs/` (~0.5 GB, gitignored);
   summary.md, results.csv and figures are committed.
@@ -128,7 +133,9 @@ Phase 4 (2026-12-08):
 - Small site: vehicle_at_gate false confirmed incidents on the far side (1.22/run, E1); storm_with_intruder 0.08/run.
   Short single-node walks (climb approach/inside) often not confirmed. Correlator not retuned; revisit in Phase 5
   (tuning only on seeds 1-20).
-- Weather is spatially uniform: both sites get identical raw weather alerts per seed (E2/E6).
+- E2/E6 weather is spatially uniform (identical raw weather alerts on both sites per seed); E2N's non-uniform model
+  is uncalibrated. Bridge: quiet windows can sit 4-6 dB over the calibration floor (quiet = below 2x RMS), above the
+  correlator's 4.5 dB level margin: check with live_summary in the live test (Phase 5 calibration).
 - E3 (fixed layout) is kept for reference; use E3R for spacing conclusions.
 - Sites `industry` and `rvce_campus`: names and corners to be added; their gate sides too.
 - Heights: tiles offset is one number for the site; photoreal trees/roofs are not used for placement.

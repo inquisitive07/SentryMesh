@@ -428,6 +428,17 @@ def build_key_results(root: Path, all_rows: dict, all_ev: dict, sites, seeds, si
                    f"(WATCH or confirmed {cl(R, 'inside', W)}), vs raw alerts {cl(R, 'approach', 'raw')} and "
                    f"{cl(R, 'inside', 'raw')}. On DJ Hostel (26 m spacing): approach {cl(D, 'approach', T)}, "
                    f"inside {cl(D, 'inside', T)}. Alerts-only correlation is much weaker here (see summary.md).")
+    if have("E2N") and have("E2"):
+        a = aggregate(all_rows["E2N"], ("site", "scenario", "mode"))
+        u = aggregate(all_rows["E2"], ("site", "scenario", "mode"))
+        k = lambda m: ("dj_hostel", "storm_30min", m)  # noqa: E731
+        out.append(f"- **Non-uniform weather (E2N):** storm false alarms with alerts + telemetry rise from "
+                   f"{f(u[k('alerts_telemetry')], 'false_alarms_per_h')}/h to {f(a[k('alerts_telemetry')], 'false_alarms_per_h')}/h "
+                   f"and are then above alerts-only correlation ({f(a[k('alerts_only')], 'false_alarms_per_h')}/h): "
+                   "weather is still detected (more incident rows are suppressed than in E2), but a node hit harder "
+                   "than its neighbours (exposed, or under a gust or rain patch) looks like a local peak and gets "
+                   "through (likely cause, from the incident logs). Still far below raw alerts; the model's constants "
+                   "are uncalibrated.")
     if have("E5"):
         a = aggregate(all_rows["E5"], ("site", "value", "mode"))
         out.append(f"- **Failed nodes (E5):** with 3 of 8 nodes failed, detection falls to "
