@@ -1,0 +1,17 @@
+file,session,spot,class,take,distance,start_time,duration_s,notes
+s1_A_noise_0m_01.wav,s1,A,noise,1,0m,2026-12-09T16:21:08,33,
+s1_A_noise_0m_01.wav,s1,A,noise,1,0m,2026-12-09T18:32:22,33,noise
+s1_A_noise_0m_01.wav,s1,A,noise,1,0m,2026-12-10T09:54:36,33,none
+s1_A_noise_0m_02.wav,s1,A,noise,2,0m,2026-12-10T09:55:52,33,none
+s1_A_noise_0m_03.wav,s1,A,noise,3,0m,2026-12-10T09:56:55,33,none
+s1_A_walk_1m_01.wav,s1,A,walk,1,1m,2026-12-10T09:58:30,33,none
+s1_A_walk_1m_02.wav,s1,A,walk,2,1m,2026-12-10T10:00:00,33,none
+s1_A_walk_1m_03.wav,s1,A,walk,3,1m,2026-12-10T10:02:23,33,none
+s1_A_dig_5m_01.wav,s1,A,dig,1,5m,2026-12-10T10:06:00,33,none
+s1_A_dig_5m_02.wav,s1,A,dig,2,5m,2026-12-10T10:12:13,33,NONE
+s1_A_dig_5m_03.wav,s1,A,dig,3,5m,2026-12-10T10:13:12,33,NONE
+s1_A_cut_5m_01.wav,s1,A,cut,1,5m,2026-12-10T10:15:21,33,NONE
+s1_A_cut_5m_02.wav,s1,A,cut,2,5m,2026-12-10T10:17:16,33,NONE
+s1_A_cut_5m_03.wav,s1,A,cut,3,5m,2026-12-10T10:20:00,33,NONE
+s1_A_vehicle_10m_01.wav,s1,A,vehicle,1,10m,2026-12-10T10:21:32,33,
+s1_A_vehicle_10m_02.wav,s1,A,vehicle,2,10m,2026-12-10T10:23:08,33,NONE

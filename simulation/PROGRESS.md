@@ -4,7 +4,8 @@
   multi-site config, viewer fixes/performance/UX) | Phase 4: done 2026-12-08 (+ follow-up: two-way detection,
   per-scenario FA, E3R placement check, key_results.md; additions: E2N non-uniform weather, node_01 telemetry,
   live test steps; 9200 runs) | Phase 4b (correlator config v2): done 2026-12-08 (tuned on 1-20, evaluated on
-  101-150, stress test + diagnosis; v2 recommended for ~26 m spacing only) | Phase 5: not started
+  101-150, stress test + diagnosis; v2 recommended for ~26 m spacing only) | Phase 5: in progress (2026-12-10:
+  device mic model + piezo integrated in the bridge; calibration of CAL constants not started)
 
 ## How to run (current)
 From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simulation\requirements.txt` (once).
@@ -17,6 +18,8 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
   table appended to both folders' summary.md/key_results.md and `results_v2/v1_vs_v2.md`; refresh v1's with
   `python -m evaluation.run_all --report-only`, ~3-5 min). Tuning: `python -m evaluation.tune_v2 build|eval` (seeds 1-20);
   diagnosis: `python -m evaluation.diag_v2_cutter --weather uniform|T1` (seeds 1-20, ~45 s each)
+- Bridge (ml/, cmd): `python live_mic_bridge.py --port COM12 [--legacy] [--no-piezo-model]`; no ESP32:
+  `python live_mic_bridge.py --wav real\R1\s1_A_dig_5m_01.wav --no-mqtt`; tests: `python -m pytest -q test_bridge_piezo.py` (6)
 - Live test with the real node: `LIVE_TEST.md`; then `python -m correlator.live_summary runs\live_<timestamp>`
 - Offline backup view: `python -m evaluation.replay_view runs\<run>` -> `<run>\replay.html` (`#t=60&play`)
 - Sites: `python -m sim.sites --list`; `python -m sim.sites <lat> <lon>` -> which site the point is in
@@ -58,7 +61,11 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
 - `evaluation/replay_view.py` + `replay_view.html`: self-contained offline 2D replay page of a run folder
 - `tests/test_sim.py`, `test_correlator.py`, `test_geo_serve.py`, `test_evaluation.py`, `geometry.py` (fixed 320 m test rectangle); `README.md`
 - Outside simulation/ (asked for): `frontend/src/components/FenceLine.jsx` (labels readable with 10+ nodes);
-  `ml\live_mic_bridge.py` (ml/ now inside the repo, untracked; old version in `live_mic_bridge.py.bak`): + telemetry, `--no-telemetry`
+  `ml\live_mic_bridge.py` (old version in `live_mic_bridge.py.bak`): + telemetry, `--no-telemetry`; Phase 5: device mic
+  model + causal smoothing, vibration detector, piezo classifier, `piezo_health` in heartbeats (see ml/README)
+- Phase 5 (ml/, user-supplied): `models/acoustic_device*`, `models/piezo_sim*`, `vibration_detector.py`, `real/` (R1,R4 spot A;
+  R5,R6 spot B), `outputs/real/`, `real_eval.py`, `improve.py`, `train_device.py`, `train_piezo.py`, `vib_check.py`;
+  `predict_audio.py` (+ device model, digging, `--legacy`), `record_session.py` (no-overwrite); `test_bridge_piezo.py` (mine)
 
 ## Results
 Phase 4 (`evaluation/results/key_results.md` / `summary.md`, seeds 101-150, mean ± 95% CI; corr. = alerts+telemetry;
@@ -122,22 +129,29 @@ travelling gusts, harder to explain). Objective/constraints were pre-declared be
   (`WeatherMonitor.peak_levels`). (B) `weather.consistency_share: 0.7`: if any of a track's class evidence arrived in
   an environmental period (`Evidence.env`), confirmation counts only the fused class, which must hold >= 70% of the
   class score (`Correlator._consistent`).
-- Tuning (seeds 1-20; uniform + T1/T2 weather, not E2N's): storm FA/h 2.92 (v1) -> 0.43 (v2); B alone 0.92, A alone
-  1.52; no constraint bound (the tuning set had no long stationary intrusion). config.yaml (live) carries the v2 keys.
-- Stress scenarios (added before the v2 evaluation, no retuning): `storm_stationary_cutter_node` / `_midway` (storm_30min +
-  climbing_cutting 600-780 s at sim_05 / midway to sim_06) as E2/E2N `stress_scenarios` (kept out of the no-intruder
-  FA tables). Held = confirmed incident within tolerance >= 90% of [start+60 s, end]. The old guard
-  (`storm_with_intruder`) was only a 30 s climbing_cutting 6 m from sim_05.
-- Diagnosis (tuning seeds 1-20, rect midway, uniform + T1): A's own 60 s median absorbs a stationary intruder: the rise
-  the peak test uses falls 9.9 -> 2.9 dB (first 30 s) -> 0.1 dB (after 60 s); adjacent nodes stop being local peaks,
-  100% of their votes suppressed. Uniform: confirmed v1 0.95, A 0.20, B 0.85, A+B 0.15. T1: 0.90 / 0.85 / 0.65 / 0.45
-  (B larger single cause there: fused class < 70% in 29% of ticks).
+- Tuning (seeds 1-20): storm FA/h 2.92 (v1) -> 0.43 (v2); config.yaml (live) carries the v2 keys. Stress scenarios
+  `storm_stationary_cutter_node` / `_midway` (E2/E2N `stress_scenarios`, added before evaluation). Diagnosis: A's own
+  60 s median absorbs a stationary intruder (rise 9.9 -> 0.1 dB after 60 s): details in `tuning_v2.md`, `diag_v2_cutter.md`.
 - Decision: v2 recommended for ~26 m spacing (DJ Hostel); NOT validated for 40 m (use v1 or a v3 there). Write-up
   (all numbers generated from runs + diag json) in summary.md / key_results.md (both folders) and v1_vs_v2.md.
 - Seeds 101-150 are now USED for v1 and v2 (incl. stress). Any v3: tune on 1-20 incl. stress scenarios, evaluate on
   NEW seeds 151-200 (needs a `--seeds` set for them; not added yet). Candidate v3 fix (not implemented): freeze a
   node's baseline while it has non-noise class evidence or belongs to an open incident, or low percentile over a
   longer window.
+
+## Phase 5 so far (2026-12-10): node_01 bridge
+- Mic model = device-adapted (5 classes incl. digging). Held-out (card, smooth 3): leave-one-round-out win acc 0.49 /
+  macro-F1 0.48 / take acc 0.64; spot A->B 0.44/0.42/0.54; B->A 0.39/0.32/0.46. Much lower than the simulator's
+  0.80 confusion diagonal: the sim default was NOT changed (rule: never tune; if changed, only DOWN to measured values,
+  decide in the calibration step and re-run the evaluation).
+- Smoothing: average of the last 3 SOUND windows; a quiet window clears it (no onset delay). Mic alone sets alert
+  class/confidence; piezo fields (`vibration`, `vib_class`, `vib_conf`; telemetry also `piezo_health`) are reported only.
+- Piezo classifier: 74% on SIMULATED test only; field validation pending (session piezo not ground-coupled: 0.21).
+- Status topic stays plain "online"/"offline" (backend format); `piezo_health` goes in heartbeats (sent at once on change).
+- Checked: backend `schema.Alert`/`Heartbeat` and the correlator parse the new messages (extra fields ignored);
+  backend/frontend already know "digging" (no change). Dashboard health badge NOT built: backend does not store
+  heartbeat fields; needs a backend + frontend change (ask first).
+- No no-data timeout existed in the repo bridge (nothing to keep).
 
 ## Known issues / TODO
 - Small site: vehicle_at_gate false confirmed incidents on the far side (1.22/run, E1); storm_with_intruder 0.08/run.

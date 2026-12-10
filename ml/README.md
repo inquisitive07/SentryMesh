@@ -68,7 +68,54 @@ python live_mic_bridge.py --port COM12
 
 It calibrates for 3 s (stay quiet), then classifies the mic every 0.5 s. When the same intrusion class appears on 2 windows in a row with ≥ 50% confidence, it sends an alert (`verified: false`, no CCTV yet) to the backend, and the dashboard shows it live. Node `node_01` appears online with heartbeats.
 
-Options: `--no-mqtt` (print only), `--conf 0.6` (stricter), `--small` / `--robust` (one model only), `--record session1` (also saves raw mic + piezo to `session1.wav` for future training), `--wav file.wav` (test without the ESP32).
+Options: `--no-mqtt` (print only), `--conf 0.6` (stricter), `--legacy` (old ESC-50 ensemble instead of the device model), `--small` / `--robust` (one old model only), `--no-piezo-model` (vibration detector only), `--record session1` (also saves raw mic + piezo to `session1.wav` for future training), `--wav file.wav` (test without the ESP32: a 2-channel 4 kHz device recording such as `real/R1/s1_A_dig_5m_01.wav` is replayed as raw mic + piezo; any other file as mic only with a quiet simulated piezo), `--no-telemetry`.
+
+What the bridge sends (Phase 5): the alert keeps the backend's format and adds `vibration`, `vib_class`, `vib_conf`
+(the backend ignores extra fields; `verified` stays false). Telemetry (for the correlator) adds `vibration`,
+`piezo_health`, `vib_class`, `vib_conf`; every heartbeat carries `piezo_health` (sent at once when it changes).
+The **mic model alone** decides the alert class and confidence; the piezo outputs are reported next to it.
+Console: `HH:MM:SS  loud 3.5x  sound  mic Digging 98%  vib vibration Digging 40%`.
+
+## Mic model: device-adapted (Phase 5)
+
+`models/acoustic_device.joblib` (card: `models/acoustic_device_card.json`), loaded by default by `predict_audio.py`
+and `live_mic_bridge.py` (`--legacy` = old ESC-50 models). 5 classes: normal_noise, walk_run, digging,
+climbing_cutting, vehicle.
+
+- **Data:** 56 takes / 3304 one-second windows recorded **through our node** (mic + ADC) with `record_session.py`:
+  sounds played near the node at two spots (rounds R1, R4 = spot A; R5, R6 = spot B; `real/`), plus live walking
+  takes. Plus 8790 ESC-50 windows (clean, and mixed with background from our recordings).
+- **Training** (`train_device.py`, recipe chosen by `improve.py` on held-out rounds/spots, `outputs/real/improve.txt`):
+  HistGradientBoosting on the 30 acoustic features; device windows weighted x3; class probabilities averaged over
+  3 windows (causal; in the bridge the history restarts after a quiet window).
+- **Held-out results (from the card, smoothing 3, 5 classes, chance ~0.20):**
+
+  | Split | window acc | macro-F1 | take acc |
+  |---|---|---|---|
+  | leave-one-round-out | 0.49 | 0.48 | 0.64 |
+  | spot A -> spot B | 0.44 | 0.42 | 0.54 |
+  | spot B -> spot A | 0.39 | 0.32 | 0.46 |
+
+  The zero-shot ESC-50 ensemble on the same device recordings: window acc 0.33, macro-F1 0.27 (4 classes, dig
+  excluded; `outputs/real/report.txt`). So the ~83% ESC-50 figure does **not** transfer to our device; the device
+  model is better but still weak across spots. The final model is trained on **all** rounds, so replaying a
+  `real/` recording through it is not a test (it has seen it).
+- Re-run: `python real_eval.py`, `python improve.py`, `python train_device.py` (needs `real/` and the ESC-50 audio).
+
+## Vibration (piezo): rule-based detector + simulation-trained classifier (Phase 5)
+
+1. `vibration_detector.py` (rule-based, no training): calibrated on the bridge's quiet calibration windows (raw
+   piezo counts); per window `level` = none / vibration (RMS >= 3x quiet, or a sharp impulse) / strong (>= 30x:
+   knock, handling, tamper) and `health` = ok / stuck (no variation) / offset (mid level > 300 counts off for 4
+   windows). A faulty sensor reports level none. `python vib_check.py` runs it on the field recordings.
+2. `models/piezo_sim.joblib` (`train_piezo.py`, card `models/piezo_sim_card.json`): Random Forest on
+   `vibration_features`, trained on **simulated** class signatures (`simulate_vibration.py` + a digging model) added
+   to **real quiet piezo noise** from our node (rounds R1, R4). It runs only when level != none.
+   - **74% accuracy (macro-F1 0.75) on a simulated test set** (noise from unseen rounds R5, R6; chance 0.20).
+   - **Field validation pending:** in the recording session the piezo was not ground-coupled (held against the
+     playback phone); on those windows it scores 0.21, which is not a valid field test. Needs ground-coupled takes.
+
+Test without hardware: `python -m pytest -q test_bridge_piezo.py` (fake piezo: quiet, knocks, stuck, offset).
 
 ## Send model predictions to the dashboard
 
@@ -93,6 +140,11 @@ This replays the 101 fold-5 recordings that the hold-out model never saw. Each r
 | `train_robust.py` | Augmented, gradient-boosted acoustic model for live demos (needs the ESC-50 audio) |
 | `predict_audio.py` | Classify an audio file, a folder, or the laptop mic |
 | `live_mic_bridge.py` | Live ESP32 mic → model → MQTT alerts → dashboard |
+| `record_session.py` | Guided recording of device takes (mic + piezo, 2-channel wav + metadata.csv) |
+| `real/`, `real_eval.py`, `improve.py`, `train_device.py` | Device recordings, their evaluation, recipe search, final device mic model |
+| `vibration_detector.py`, `vib_check.py` | Rule-based piezo vibration detector + health; check on field recordings |
+| `train_piezo.py` | Simulation-trained piezo classifier (`models/piezo_sim.joblib`) |
+| `test_bridge_piezo.py` | Fake-piezo unit tests for the bridge |
 | `firmware/sensor_stream/` | ESP32-S3 firmware streaming mic + piezo at 4 kHz |
 | `make_figures.py` | Presentation graphs in outputs/figures/ |
 | `replay_to_dashboard.py` | Publishes hold-out predictions to the backend over MQTT |

@@ -1,6 +1,8 @@
 """Live demo: classify a sound with the trained acoustic (Sensor 2) model.
 
-Uses models/acoustic_robust.joblib (augmented, from train_robust.py) if present, else models/acoustic_holdout.joblib.
+Uses models/acoustic_device.joblib (device-adapted, 5 classes, from train_device.py) if present; with --legacy
+(or --small/--robust) the older ESC-50 models: acoustic_robust.joblib (augmented, from train_robust.py) if present,
+else acoustic_holdout.joblib.
 Both are trained on ESC-50 folds 1-4 only. The clips in demo_clips/
 come from fold 5, so the model has never seen them.
 
@@ -24,7 +26,7 @@ from config import ESC50_MAP, FS, HOP, ROOT, WIN
 from features import acoustic_features
 
 LABELS = {"normal_noise": "Normal/Noise", "walk_run": "Walk/Run", "vehicle": "Vehicle",
-          "climbing_cutting": "Climbing/Cutting"}
+          "climbing_cutting": "Climbing/Cutting", "digging": "Digging"}
 
 
 def load(path):
@@ -47,6 +49,11 @@ ENSEMBLE_SMALL_WEIGHT = 0.3  # tested on unseen fold 5: best clean accuracy, nea
 
 
 def load_models(a):
+    dev = ROOT / "models" / "acoustic_device.joblib"
+    if dev.exists() and not (getattr(a, "legacy", False) or a.small or a.robust):
+        d = joblib.load(dev)
+        print("Model: device-adapted (ESC-50 + recordings through our node)")
+        return dict(models=[("device", d["model"], 1.0)], classes=d["classes"], smooth=d["card"]["smoothing_windows"])
     small = joblib.load(ROOT / "models" / "acoustic_holdout.joblib")
     robust_path = ROOT / "models" / "acoustic_robust.joblib"
     if a.small or not robust_path.exists():
@@ -102,6 +109,7 @@ def main():
     p.add_argument("--mic", type=float, metavar="SECONDS", help="record from the laptop microphone instead")
     p.add_argument("--small", action="store_true", help="use only the small ESP32-sized Random Forest")
     p.add_argument("--robust", action="store_true", help="use only the robust (augmented, boosted) model")
+    p.add_argument("--legacy", action="store_true", help="ignore the device-adapted model (old ESC-50 ensemble)")
     a = p.parse_args()
     bundle = load_models(a)
     if a.mic:

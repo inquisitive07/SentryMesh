@@ -1,0 +1,32 @@
+{
+ "name": "acoustic_device",
+ "data_hash": "d2343da2c17c",
+ "n_device_windows": 3304,
+ "n_esc_windows": 8790,
+ "classes": [
+  "normal_noise",
+  "walk_run",
+  "digging",
+  "climbing_cutting",
+  "vehicle"
+ ],
+ "smoothing_windows": 3,
+ "held_out": {
+  "leave_one_round_out": {
+   "win_acc": 0.4927360774818402,
+   "macro_f1": 0.4779781806411023,
+   "take_acc": 0.6428571428571429
+  },
+  "spot_A_to_B": {
+   "win_acc": 0.43765133171912834,
+   "macro_f1": 0.41502866785358883,
+   "take_acc": 0.5357142857142857
+  },
+  "spot_B_to_A": {
+   "win_acc": 0.3946731234866828,
+   "macro_f1": 0.32007947199357606,
+   "take_acc": 0.4642857142857143
+  }
+ },
+ "note": "Device data: sounds played near the node and recorded through its mic/ADC at two spots, plus live walking takes."
+}

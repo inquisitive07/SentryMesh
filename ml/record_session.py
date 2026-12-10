@@ -132,6 +132,8 @@ def main():
                     print("  >>> GO: activity now")
                     mic, pz = record(src, TAKE_S)
                     path = out / f"{name}.wav"
+                    if path.exists():   # never overwrite an earlier round: add the time
+                        path = out / f"{name}_{datetime.now():%H%M%S}.wav"
                     save_wav(path, np.concatenate([q_mic, mic]), np.concatenate([q_pz, pz]))
                     ans = input(f"  Saved {path.name}. Enter = keep, r = redo: ").strip().lower()
                     if ans == "r":
