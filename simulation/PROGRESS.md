@@ -122,8 +122,9 @@ Candidates written before tuning: (A) per-node baseline peak test, (B) class con
 - `--classifier measured` (run_all) replaces only `classifier.confusion` by `evaluation/measured_confusion.yaml`; frozen
   v1/v2 configs/shas unchanged; config_sha `<frozen>+cm<file hash>[+overrides]`; `classifier` in meta/result.json;
   refused with E4. `--seeds new` = 151-200. Matrix: ml/improve.py "+ESC clean+mixed, real x3" (deployed recipe), LORO,
-  smooth3; improve.json has scores only, so `build` re-runs improve.main() unchanged (same RNG), asserts data hash and
-  window accuracy = improve.json (0.4927), ml/ untouched. Mapping 1:1: noise->normal_noise, walk->walk_run,
+  smooth3; improve.json has scores only, so `build` re-runs improve.main() unchanged; data hash must match, window acc
+  within 0.03 of improve.json (ESC mixing not bit-reproducible Linux vs Windows: 0.51 vs 0.4927 smooth3); matrix from
+  the re-run, both values in the yaml; ml/ untouched. Mapping 1:1: noise->normal_noise, walk->walk_run,
   dig->digging, cut->climbing_cutting (cutting only), vehicle->vehicle; 1-s windows / 0.5-s hop = sim tick.
 - Reason: shows the effect of the real 0.49 accuracy without changing the frozen 0.80 default (never tune up).
 - Results: PENDING (`classifier_compare.md` once the 4 folders exist).

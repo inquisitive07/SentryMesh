@@ -176,6 +176,10 @@ From `simulation\` with the venv active (`pip install -r requirements.txt` adds 
   `evaluation/measured_confusion.yaml` (device mic model, leave-one-round-out, 3-window smoothed; mapping in the
   file). `run_all --seeds new` (151-200) and `--classifier measured` -> `results[_v2]_new[_measured]/`;
   `python -m evaluation.compare_classifier` -> `evaluation/classifier_compare.md` (assumed vs measured, v1 vs v2).
+  Not bit-reproducible across platforms: `ml/improve.py`'s ESC-mixing augmentation (random SNR/background/level)
+  gives slightly different models on Windows vs Linux (deployed recipe, LORO window acc. re-run 0.4758 raw / 0.51
+  smooth3 vs improve.json 0.4670 / 0.4927; "real only" and "+ESC clean" reproduce exactly). `build` accepts a
+  difference up to 0.03, prints and records both values, and builds the matrix from the re-run predictions.
 
 ### Offline backup view (no internet, no MQTT)
 `python -m evaluation.replay_view runs\<run>` writes `<run>\replay.html` (one self-contained file, 2D canvas) and
