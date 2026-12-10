@@ -353,3 +353,52 @@ def test_confirmed_coverage_holds_and_loses():
     assert abs(cov - 0.6) < 1e-9               # [0, 50) and [70, 80): 60 s of the 100 s window
     assert confirmed_coverage(rows[:1], 100.0, 0.0, 10.0, 320.0, 50.0) == 1.0   # open, never closed
     assert confirmed_coverage([], 100.0, 0.0, 10.0, 320.0, 50.0) == 0.0
+
+
+# --- Phase 5c: measured node classifier ---------------------------------------------------------
+def _fake_measured(tmp_path, monkeypatch):
+    """A synthetic matrix file (NOT the measured one): only the plumbing is tested here."""
+    from evaluation import measured_confusion as mc
+    classes = load_yaml(FROZEN)["classifier"]["classes"]
+    cm = {c: [1.0 if j == (i + 1) % len(classes) else 0.0 for j in range(len(classes))] for i, c in enumerate(classes)}
+    p = tmp_path / "measured_confusion.yaml"
+    p.write_text(json.dumps({"classes": classes, "confusion": cm}), encoding="utf-8")   # JSON is valid YAML
+    monkeypatch.setattr(mc, "OUT", p)
+    return cm
+
+
+def test_measured_classifier_paths_seeds_and_sha(tmp_path, monkeypatch):
+    from evaluation.run_all import build_jobs, out_root, seeds_for
+    from evaluation.runner import EVAL_DIR
+    _fake_measured(tmp_path, monkeypatch)
+    exp = load_yaml(EXPERIMENTS)
+    assert seeds_for(exp, "new", False) == list(range(151, 201))
+    assert out_root("evaluation", False, "v1", "assumed") == EVAL_DIR / "results"          # unchanged
+    assert out_root("new", False, "v1", "assumed") == EVAL_DIR / "results_new"
+    assert out_root("new", False, "v2", "measured") == EVAL_DIR / "results_v2_new_measured"
+    jobs = build_jobs(exp, {"E1", "E2N", "E5"}, [151], tmp_path, "g", "abc", classifier="measured")
+    assert all(j["classifier"] == "measured" and j["config_sha"].startswith("abc+cm") for j in jobs)
+    assert any(j["scenario"] == "storm_stationary_cutter_midway" for j in jobs)           # stress included
+    assert {j["config_sha"] for j in build_jobs(exp, {"E1"}, [151], tmp_path, "g", "abc")} == {"abc"}
+    with pytest.raises(ValueError):
+        build_jobs(exp, {"E4"}, [151], tmp_path, "g", "abc", classifier="measured")
+
+
+def test_measured_classifier_replaces_only_the_confusion_matrix(tmp_path, monkeypatch):
+    cm = _fake_measured(tmp_path, monkeypatch)
+    exp = load_yaml(EXPERIMENTS)
+    inline = {"tiny_climb": {"duration": 20, "events": [
+        {"id": "climb", "type": "climbing_cutting", "start": 2, "duration": 15, "fence_s": 86}]}}
+    job = {"exp": "T", "site": "dj_hostel", "site_spec": {}, "param": None, "value": None, "scenario": "tiny_climb",
+           "seed": 151, "out_root": str(tmp_path / "o"), "inline": inline, "match": exp["match"],
+           "failure_window": exp["failure_window_s"], "git": "t", "config_sha": "t", "classifier": "measured"}
+    r = run_job(job)
+    assert r["classifier"] == "measured"
+    import gzip, csv
+    run = tmp_path / "o" / "T" / "runs" / "dj_hostel" / "base" / "tiny_climb" / "s151"
+    with gzip.open(run / "ticks.csv.gz", "rt", encoding="utf-8") as f:
+        preds = {row["predicted_class"] for row in csv.DictReader(f)
+                 if row["classifier_input"] == "climbing_cutting" and row["detected"] in ("True", "1")}
+    classes = load_yaml(FROZEN)["classifier"]["classes"]
+    assert preds == {classes[(classes.index("climbing_cutting") + 1) % len(classes)]}       # the fake matrix's choice
+    assert json.loads((run / "meta.json").read_text())["classifier"] == "measured"

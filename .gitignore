@@ -16,3 +16,4 @@ amqtt.yaml
 *.bak
 ml/recordings/
 ml/data/*.npz
+ml/data/ESC-50/

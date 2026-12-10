@@ -10,3 +10,9 @@ evaluation/results_tuning_v2/
 evaluation/results_v2/*/runs/
 evaluation/results_v2_quick/
 evaluation/results_v2_tuning/
+# Phase 5c: seeds 151-200 (results*_new*) and measured-classifier folders: logs regenerated, quick runs scratch
+evaluation/results*_new*/*/runs/
+evaluation/results*_measured*/*/runs/
+evaluation/results*_new*_quick/
+evaluation/results*_measured_quick/
+evaluation/_improve_rerun/

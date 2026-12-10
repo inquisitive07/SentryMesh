@@ -453,7 +453,7 @@ def build_key_results(root: Path, all_rows: dict, all_ev: dict, sites, seeds, si
     return "\n".join(out)
 
 
-def build_report(root: Path, exp_cfg: dict, only=None, seeds=None, git=None, sha=None, frozen=None):
+def build_report(root: Path, exp_cfg: dict, only=None, seeds=None, git=None, sha=None, frozen=None, note=""):
     frozen = frozen or FROZEN
     base = load_yaml(frozen)
     git, sha = git or git_commit(), sha or file_sha(frozen)
@@ -476,7 +476,7 @@ def build_report(root: Path, exp_cfg: dict, only=None, seeds=None, git=None, sha
           f"git commit **{score_git}**, frozen config sha **{sha}** "
           f"(`evaluation/{Path(frozen).name}`), seeds **{seeds[0]}-{seeds[-1]}** ({len(seeds)} per setting; "
           f"tuning seeds {exp_cfg['seeds']['tuning'][0]}-{exp_cfg['seeds']['tuning'][1]} were never used here). "
-          "One-page version: `key_results.md`.",
+          "One-page version: `key_results.md`." + (f" {note}" if note else ""),
           "",
           "Values: mean ± 95% CI half-width over seeds (Student t). Modes: **raw** = every node alert is an alarm; "
           "**corr. alerts** = correlator confirmed incidents from alerts only; **corr. alerts+tel.** = the full "

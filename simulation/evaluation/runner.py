@@ -221,10 +221,16 @@ def _write_gz(path: Path, cols, rows):
 
 def run_job(job: dict) -> dict:
     """job: exp, site, site_spec, param, value, scenario, seed, out_root, inline, match, failure_window,
-    git, config_sha. Returns the result dict (also written to result.json)."""
+    git, config_sha, optional classifier (assumed | measured).
+    Returns the result dict (also written to result.json)."""
     base = load_yaml(job.get("frozen") or FROZEN)
     cfg, src, dst = site_config(base, job["site_spec"])
     sc = remap_scenario(load_scenario(job["scenario"], job["inline"]), src, dst)
+    if job.get("classifier", "assumed") == "measured":
+        # Phase 5c: the device mic model's measured confusion matrix (evaluation/measured_confusion.yaml) replaces
+        # the assumed 0.80 diagonal; everything else (confidence model, gate, correlator) is unchanged
+        from .measured_confusion import load as load_measured
+        cfg["classifier"]["confusion"] = load_measured()
     cfg, sc = apply_setting(job["param"], job["value"], cfg, sc, job["seed"], job["failure_window"])
     if job.get("sim_overrides"):
         cfg = deep_merge(cfg, job["sim_overrides"])
@@ -265,7 +271,8 @@ def run_job(job: dict) -> dict:
               "nodes": [{"id": n.node_id, "s": round(n.s, 2), "xy": n.xy.round(2).tolist()} for n in world.nodes],
               "cameras": world.cameras, "tick_s": sim.dt, "duration": sim.duration}
     meta = {k: job[k] for k in ("exp", "site", "param", "value", "scenario", "seed", "git", "config_sha")}
-    meta.update(tolerance_m=round(tol, 2), grace_s=grace, scenario_used=sc, layout=layout,
+    meta.update(classifier=job.get("classifier", "assumed"), tolerance_m=round(tol, 2), grace_s=grace,
+                scenario_used=sc, layout=layout,
                 cctv_outages=sc.get("cctv_outages", []), node_failures=sc.get("node_failures", []))
     with open(d / "meta.json", "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=1)
@@ -275,7 +282,7 @@ def run_job(job: dict) -> dict:
     _write_gz(d / "incidents.csv.gz", INCIDENT_COLS, incs["alerts_telemetry"])
     _write_gz(d / "incidents_alerts_only.csv.gz", INCIDENT_COLS, incs["alerts_only"])
     result = {**{k: meta[k] for k in ("exp", "site", "param", "value", "scenario", "seed", "git", "config_sha")},
-              "duration_s": sim.duration, "raw_alerts": len(alerts), "scoring_git": job["git"], "modes": modes}
+              "classifier": meta["classifier"], "duration_s": sim.duration, "raw_alerts": len(alerts), "scoring_git": job["git"], "modes": modes}
     with open(d / "result.json", "w", encoding="utf-8") as f:
         json.dump(result, f, indent=1)
     return result
