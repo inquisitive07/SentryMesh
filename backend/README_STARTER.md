@@ -32,7 +32,7 @@ Open http://localhost:8000/docs for the interactive API page.
 | Topic | Payload | Notes |
 |---|---|---|
 | `sentrymesh/<node_id>/alert` | Alert JSON (unchanged) | Also proves the node is alive |
-| `sentrymesh/<node_id>/heartbeat` | Optional JSON `{"firmware_version", "ip", "uptime_s", "timestamp"}` or an empty payload | Refreshes `last_seen`; metadata is stored on the node |
+| `sentrymesh/<node_id>/heartbeat` | Optional JSON `{"firmware_version", "ip", "uptime_s", "timestamp", "piezo_health"}` or an empty payload | Refreshes `last_seen`; metadata is stored on the node (`piezo_health` = ok/stuck/offset, latest value, in `/nodes`; a malformed value is dropped) |
 | `sentrymesh/<node_id>/status` | Plain text `online` or `offline` (JSON `{"status": "online"}` also accepted) | Publish `online` retained on connect. Set `offline` retained as the MQTT Last Will |
 
 Node ID for heartbeat and status comes from the topic. Alerts still carry `node_id` in the payload, as before.

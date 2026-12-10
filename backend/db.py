@@ -55,6 +55,9 @@ def init(conn: sqlite3.Connection) -> None:
                ip TEXT
            )"""
     )
+    # Upgrade: piezo_health (latest value from heartbeats) added later; ALTER only if the column is missing.
+    if "piezo_health" not in {r["name"] for r in conn.execute("PRAGMA table_info(nodes)")}:
+        conn.execute("ALTER TABLE nodes ADD COLUMN piezo_health TEXT")
     # Backfill nodes that already have events (idempotent), so upgraded databases show their old nodes.
     conn.execute(
         """INSERT OR IGNORE INTO nodes (node_id, status, last_seen, first_seen)
@@ -124,13 +127,15 @@ def ensure_node(conn, node_id: str, now: str) -> bool:
     return cur.rowcount > 0
 
 
-def set_node(conn, node_id, now, status, firmware_version=None, ip=None, touch=True):
-    """Create or update a node. Returns (node_dict, changed) where changed means new node or status flip."""
+def set_node(conn, node_id, now, status, firmware_version=None, ip=None, touch=True, piezo_health=None):
+    """Create or update a node. Returns (node_dict, changed) where changed means new node, status flip or a new
+    piezo_health value (None keeps the stored one)."""
     existing = get_node(conn, node_id)
     if existing is None:
         conn.execute(
-            "INSERT INTO nodes (node_id, status, last_seen, first_seen, firmware_version, ip) VALUES (?,?,?,?,?,?)",
-            (node_id, status, now if touch else None, now, firmware_version, ip),
+            "INSERT INTO nodes (node_id, status, last_seen, first_seen, firmware_version, ip, piezo_health) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (node_id, status, now if touch else None, now, firmware_version, ip, piezo_health),
         )
         conn.commit()
         return get_node(conn, node_id), True
@@ -138,12 +143,14 @@ def set_node(conn, node_id, now, status, firmware_version=None, ip=None, touch=T
         """UPDATE nodes SET status = ?,
                   last_seen = CASE WHEN ? THEN ? ELSE last_seen END,
                   firmware_version = COALESCE(?, firmware_version),
-                  ip = COALESCE(?, ip)
+                  ip = COALESCE(?, ip),
+                  piezo_health = COALESCE(?, piezo_health)
            WHERE node_id = ?""",
-        (status, int(touch), now, firmware_version, ip, node_id),
+        (status, int(touch), now, firmware_version, ip, piezo_health, node_id),
     )
     conn.commit()
-    return get_node(conn, node_id), existing["status"] != status
+    health_changed = piezo_health is not None and piezo_health != existing.get("piezo_health")
+    return get_node(conn, node_id), existing["status"] != status or health_changed
 
 
 def mark_stale_offline(conn, cutoff: str):

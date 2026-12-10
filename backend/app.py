@@ -88,9 +88,9 @@ def broadcast_threadsafe(message: dict):
 
 
 # ------------------------------------------------------------------ node tracking
-def register_seen(node_id, status="online", firmware_version=None, ip=None, touch=True):
+def register_seen(node_id, status="online", firmware_version=None, ip=None, touch=True, piezo_health=None):
     with lock:
-        node, changed = db.set_node(conn, node_id, db.utc_now_str(), status, firmware_version, ip, touch)
+        node, changed = db.set_node(conn, node_id, db.utc_now_str(), status, firmware_version, ip, touch, piezo_health)
     if changed:
         broadcast_threadsafe({"type": "node_status", "data": node})
     return node
@@ -142,7 +142,7 @@ def handle_heartbeat(node_id, msg):
         print(f"[mqtt] rejected heartbeat on {msg.topic}: {e}")
         return
     stats["heartbeats"] += 1
-    register_seen(node_id, "online", hb.firmware_version, hb.ip)
+    register_seen(node_id, "online", hb.firmware_version, hb.ip, piezo_health=hb.piezo_health)
 
 
 def handle_status(node_id, msg):

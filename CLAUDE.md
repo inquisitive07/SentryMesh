@@ -33,7 +33,7 @@ in `simulation/`, built in phases, each phase in a NEW conversation.
   - Alert JSON (validated by `backend/schema.py`):
     {"node_id": str, "timestamp": ISO-8601 UTC, "class": normal_noise|walk_run|vehicle|digging|climbing_cutting,
      "confidence": float 0-1, "verified": bool}
-  - Heartbeat JSON: {"timestamp", "firmware_version", "ip", "uptime_s"}. Status: "online"/"offline" (retained; LWT offline).
+  - Heartbeat JSON: {"timestamp", "firmware_version", "ip", "uptime_s", optional "piezo_health": ok|stuck|offset}. Status: "online"/"offline" (retained; LWT offline).
   - Endpoints: /health, /events, /nodes, WebSocket /ws/alerts.
 - `frontend/`: React + Vite dashboard. `cd frontend && npm run dev` -> http://localhost:5173.
 - `ml/`: mic model + `live_mic_bridge.py` (real node_01 over USB serial -> MQTT). Real mic model:

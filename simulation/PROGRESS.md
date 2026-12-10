@@ -149,8 +149,10 @@ travelling gusts, harder to explain). Objective/constraints were pre-declared be
 - Piezo classifier: 74% on SIMULATED test only; field validation pending (session piezo not ground-coupled: 0.21).
 - Status topic stays plain "online"/"offline" (backend format); `piezo_health` goes in heartbeats (sent at once on change).
 - Checked: backend `schema.Alert`/`Heartbeat` and the correlator parse the new messages (extra fields ignored);
-  backend/frontend already know "digging" (no change). Dashboard health badge NOT built: backend does not store
-  heartbeat fields; needs a backend + frontend change (ask first).
+  backend/frontend already know "digging" (no change).
+- Piezo health badge (asked, backend owner informed): backend stores the latest heartbeat `piezo_health` per node
+  (`nodes.piezo_health`, added in place to old DBs), `/nodes` returns it, a change pushes `node_status` on the
+  WebSocket; Nodes page card shows ok/stuck/offset (dimmed = last known while offline). Existing fields/status unchanged.
 - No no-data timeout existed in the repo bridge (nothing to keep).
 
 ## Known issues / TODO
