@@ -1,0 +1,90 @@
+{
+ "name": "piezo_sim",
+ "classes": [
+  "normal_noise",
+  "walk_run",
+  "digging",
+  "climbing_cutting",
+  "vehicle"
+ ],
+ "training": "simulated vibration signatures + real piezo noise (rounds R1,R4)",
+ "simulated_test": {
+  "acc": 0.745,
+  "macro_f1": 0.7454005629104332,
+  "cm": [
+   [
+    259,
+    70,
+    24,
+    22,
+    25
+   ],
+   [
+    58,
+    249,
+    57,
+    27,
+    9
+   ],
+   [
+    13,
+    53,
+    320,
+    8,
+    6
+   ],
+   [
+    15,
+    39,
+    42,
+    301,
+    3
+   ],
+   [
+    7,
+    9,
+    21,
+    2,
+    361
+   ]
+  ],
+  "n_train": 7500,
+  "n_test": 2000,
+  "noise_bank_windows": {
+   "train": 192,
+   "test": 75
+  }
+ },
+ "field_session_piezo": {
+  "acc": 0.20792978208232446,
+  "macro_f1": 0.10911167181502442,
+  "data_hash": "d2343da2c17c",
+  "note": "piezo held against the playback phone, not ground-coupled: not a valid field test"
+ },
+ "top_features": [
+  [
+   "vib_crest",
+   0.134
+  ],
+  [
+   "vib_rms",
+   0.115
+  ],
+  [
+   "vib_peak1_hz",
+   0.114
+  ],
+  [
+   "vib_kurtosis",
+   0.107
+  ],
+  [
+   "vib_zcr",
+   0.103
+  ],
+  [
+   "vib_band_0_50",
+   0.078
+  ]
+ ]
+}

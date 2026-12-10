@@ -1,0 +1,15 @@
+Real-data evaluation  data d2343da2c17c  56 takes / 3304 windows (1 s, 50% overlap, first 3 s dropped)
+Clipped windows (>5% samples at rail): 449
+A zero-shot ESC-50 ensemble (4 classes, dig excluded): window acc 0.33, macro-F1 0.27, take acc 0.36, mean conf 0.67
+   dig predicted as: normal_noise 31%, walk_run 1%, vehicle 13%, climbing_cutting 55%
+
+model                  LORO win-acc  macroF1  take-acc | AM->PM win-acc  macroF1  take-acc
+mic/rf                         0.42     0.40      0.43 |           0.42     0.38      0.46
+mic/hgb                        0.45     0.44      0.54 |           0.42     0.40      0.39
+piezo/rf                       0.26     0.24      0.29 |           0.24     0.17      0.25
+piezo/hgb                      0.25     0.23      0.25 |           0.24     0.18      0.25
+mic+piezo/rf                   0.44     0.42      0.52 |           0.38     0.34      0.36
+mic+piezo/hgb                  0.47     0.46      0.54 |           0.40     0.35      0.43
+ESC+real mic/rf                0.42     0.39      0.52 |           0.40     0.39      0.46
+ESC+real mic/hgb               0.47     0.46      0.66 |           0.38     0.37      0.46
+chance (5 classes, balanced) ~0.20; per-round LORO results in results.json

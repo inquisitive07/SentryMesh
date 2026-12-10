@@ -1,0 +1,16 @@
+data d2343da2c17c; ESC windows 4395
+real only                    LORO      raw 0.45/0.44/0.54  smooth3 0.45/0.44/0.55
+real only                    spotA->B  raw 0.42/0.40/0.39  smooth3 0.42/0.40/0.46
+real only                    spotB->A  raw 0.37/0.34/0.39  smooth3 0.37/0.34/0.39
++ESC clean                   LORO      raw 0.46/0.45/0.61  smooth3 0.48/0.47/0.59
++ESC clean                   spotA->B  raw 0.38/0.37/0.43  smooth3 0.39/0.38/0.39
++ESC clean                   spotB->A  raw 0.36/0.33/0.43  smooth3 0.37/0.33/0.39
++ESC mixed                   LORO      raw 0.46/0.43/0.55  smooth3 0.47/0.44/0.54
++ESC mixed                   spotA->B  raw 0.35/0.31/0.29  smooth3 0.36/0.32/0.36
++ESC mixed                   spotB->A  raw 0.40/0.32/0.46  smooth3 0.41/0.32/0.50
++ESC mixed, real x3          LORO      raw 0.46/0.44/0.57  smooth3 0.47/0.45/0.55
++ESC mixed, real x3          spotA->B  raw 0.38/0.34/0.36  smooth3 0.38/0.34/0.29
++ESC mixed, real x3          spotB->A  raw 0.40/0.34/0.46  smooth3 0.41/0.33/0.46
++ESC clean+mixed, real x3    LORO      raw 0.47/0.45/0.61  smooth3 0.49/0.48/0.64
++ESC clean+mixed, real x3    spotA->B  raw 0.40/0.38/0.50  smooth3 0.44/0.42/0.54
++ESC clean+mixed, real x3    spotB->A  raw 0.40/0.33/0.46  smooth3 0.39/0.32/0.46

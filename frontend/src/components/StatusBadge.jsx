@@ -81,6 +81,48 @@ export function DemoDataBadge() {
   )
 }
 
+// Piezo sensor health reported in the node's heartbeats (vibration detector): ok | stuck | offset.
+const PIEZO_HEALTH = {
+  ok: {
+    label: 'Piezo OK',
+    cls: 'bg-emerald-950/60 text-emerald-300 border-emerald-500/30',
+    dot: 'bg-emerald-400',
+    title: 'Piezo sensor healthy',
+  },
+  stuck: {
+    label: 'Piezo stuck',
+    cls: 'bg-rose-950/60 text-rose-300 border-rose-500/30',
+    dot: 'bg-rose-400',
+    title: 'Piezo shows no signal at all: disconnected or ADC stuck',
+  },
+  offset: {
+    label: 'Piezo offset',
+    cls: 'bg-amber-950/60 text-amber-300 border-amber-500/30',
+    dot: 'bg-amber-400',
+    title: 'Piezo mid level has moved: loose wire or clamp-diode leak',
+  },
+}
+
+export function PiezoHealthBadge({ health, online = true }) {
+  if (!health) return null // node does not report piezo health
+  const config = PIEZO_HEALTH[health] || {
+    label: `Piezo ${health}`,
+    cls: 'bg-slate-800/60 text-slate-300 border-slate-600/40',
+    dot: 'bg-slate-400',
+    title: 'Unknown piezo health value',
+  }
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 font-medium rounded-full border px-2 py-0.5 text-[11px] ${config.cls} ${online ? '' : 'opacity-50'}`}
+      title={config.title + (online ? '' : ' (last known; node offline)')}
+      data-testid="piezo-health-badge"
+    >
+      <span className={`w-1.5 h-1.5 rounded-full ${config.dot}`} />
+      <span>{config.label}</span>
+    </span>
+  )
+}
+
 export default function StatusBadge({ type, ...props }) {
   if (type === 'class') return <ClassBadge {...props} />
   if (type === 'verification') return <VerificationBadge {...props} />

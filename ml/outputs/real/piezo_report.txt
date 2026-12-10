@@ -1,0 +1,10 @@
+Piezo model (simulation-trained, real sensor noise)
+  simulated test (noise from unseen rounds R5,R6): acc 0.74, macro-F1 0.75  (chance 0.20)
+  confusion (rows true ['normal_noise', 'walk_run', 'digging', 'climbing_cutting', 'vehicle']):
+   [259, 70, 24, 22, 25]
+   [58, 249, 57, 27, 9]
+   [13, 53, 320, 8, 6]
+   [15, 39, 42, 301, 3]
+   [7, 9, 21, 2, 361]
+  field-session piezo (NOT ground-coupled, transparency only): acc 0.21, macro-F1 0.11
+  top features: vib_crest 0.13, vib_rms 0.11, vib_peak1_hz 0.11, vib_kurtosis 0.11, vib_zcr 0.10, vib_band_0_50 0.08

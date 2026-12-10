@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SentryMesh 3D perimeter view (simulation)</title>
+    <script>
+      // Cesium loads workers/assets from here (copied by scripts/copy-cesium.mjs).
+      window.CESIUM_BASE_URL = "/cesium/";
+    </script>
+  </head>
+  <body>
+    <div id="cesiumContainer"></div>
+
+    <header id="topbar" class="panel">
+      <span id="simLabel" title="Simulated nodes; node_01 is the real hardware node">SIMULATION</span>
+      <span id="siteName" class="muted"></span>
+      <span class="sep"></span>
+      <span id="runChip" class="chip nodata">WAITING</span>
+      <b id="runName">waiting for sim.serve</b>
+      <span id="runTimer" class="mono"></span>
+      <span class="sep"></span>
+      <span id="conn" class="dot" title="MQTT"></span>
+    </header>
+    <div id="banner" class="hidden">WEATHER - SUPPRESSED</div>
+    <div id="notice" class="hidden"><span id="noticeText"></span><button id="noticeClose" aria-label="Dismiss">&times;</button></div>
+
+    <aside id="left" class="panel">
+      <section data-panel="scenario">
+        <h2><button class="toggle">Scenario</button></h2>
+        <div class="body">
+          <div class="row">
+            <button id="startBtn" class="big go" disabled>Start</button>
+            <button id="stopBtn" class="big danger">Stop</button>
+          </div>
+          <div id="scenarioList" class="scenarios"></div>
+          <div class="row muted">
+            <label for="seed">Seed</label>
+            <input id="seed" type="number" value="1" min="0" />
+            <span id="simStatus"></span>
+          </div>
+        </div>
+      </section>
+      <section data-panel="conditions">
+        <h2><button class="toggle">Conditions</button></h2>
+        <div class="body" id="conditions"></div>
+      </section>
+      <section data-panel="nodes">
+        <h2><button class="toggle">Nodes</button></h2>
+        <div class="body" id="nodeList"></div>
+      </section>
+    </aside>
+
+    <aside id="right" class="panel">
+      <section data-panel="incidents">
+        <h2><button class="toggle">Incidents <span class="muted">(correlator)</span></button></h2>
+        <div class="body" id="feed"><div class="muted empty">No incidents yet.</div></div>
+      </section>
+    </aside>
+
+    <div id="legend" class="panel">
+      <section data-panel="legend">
+        <h2><button class="toggle">Legend</button></h2>
+        <div class="body legendGrid">
+          <span><i class="sw" style="background: var(--green)"></i>quiet</span>
+          <span><i class="sw" style="background: var(--yellow)"></i>raised level</span>
+          <span><i class="sw" style="background: var(--red)"></i>alerting</span>
+          <span><i class="sw" style="background: var(--grey)"></i>offline / no data</span>
+          <span><i class="sw ring"></i>REAL node_01</span>
+          <span><i class="sw" style="background: var(--amber)"></i>WATCH marker</span>
+          <span><i class="sw" style="background: var(--red)"></i>INCIDENT marker</span>
+          <span><i class="sw" style="background: #94a3b8"></i>weather-suppressed</span>
+          <span><i class="ln"></i>track trail</span>
+          <span><i class="ln dash"></i>predicted (gap)</span>
+          <span><i class="ln gap"></i>coverage gap</span>
+          <span><i class="sw cam"></i>CCTV zone</span>
+        </div>
+      </section>
+    </div>
+
+    <div id="bottom" class="panel">
+      <button data-cam="overview" title="Fit the whole perimeter (key 1)">Overview <kbd>1</kbd></button>
+      <button data-cam="gate" title="Look at the gate (key 2)">Gate <kbd>2</kbd></button>
+      <button data-cam="follow" title="Follow the intruder / newest incident (key 3)">Follow <kbd>3</kbd></button>
+      <button data-cam="reset" title="North-up default view (key 4 or R)">Reset <kbd>4</kbd></button>
+      <span class="sep"></span>
+      <button id="dayNight">Night</button>
+      <span class="sep"></span>
+      <span id="pointed" class="muted" title="Click the map to check which site a point is in">Click map: site check</span>
+      <span id="sceneMode" class="muted"></span>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

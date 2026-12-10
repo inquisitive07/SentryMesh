@@ -1,0 +1,6 @@
+numpy
+paho-mqtt>=2.0
+pyyaml
+matplotlib  # evaluation figures (Phase 4)
+pytest
+pydantic>=2  # only for the schema test (backend/schema.py)

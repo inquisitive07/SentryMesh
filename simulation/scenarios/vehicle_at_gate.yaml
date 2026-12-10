@@ -1,0 +1,17 @@
+name: vehicle_at_gate
+description: >
+  A vehicle drives up to the gate from the south (3 m/s), then idles at the gate for 40 s.
+  The gate camera covers it, so alerts are verified.
+duration: 90
+events:
+  - id: vehicle_approach
+    type: vehicle
+    start: 10
+    speed: 3.0
+    waypoints: [[35.9, -57.5], [31.8, -1.7]]
+  - id: vehicle_idle
+    type: vehicle
+    start: 28.7
+    duration: 40
+    strength: 0.5
+    position: [31.8, -1.7]

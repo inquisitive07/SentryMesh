@@ -1,0 +1,161 @@
+# SentryMesh ML: Sensor 1 + Sensor 2 classifier (Phase-1 prototype)
+
+Edge classification pipeline from the methodology (section 3.3): 1 s windows at 4 kHz with 50% overlap, vibration and acoustic features, feature-level fusion, a small Random Forest that can be exported to the ESP32, and the false-alarm gate (confidence ≥ 0.6 on 2 consecutive windows).
+
+## Data used in Phase-1 (be clear about this when presenting)
+
+| Channel | Source | Real or simulated |
+|---|---|---|
+| Acoustic (Sensor 2) | [ESC-50](https://github.com/karolpiczak/ESC-50) public dataset (Piczak, 2015, CC BY-NC 3.0), resampled to 4 kHz | **Real public recordings** |
+| Vibration (Sensor 1) | `simulate_vibration.py`, modelled on signal behaviour reported in seismic-intrusion papers | **Simulated** |
+
+No public dataset records a fence-mounted piezo and a microphone together, so the two channels are paired by class, not recorded at the same moment. These results show that the **pipeline works**. They are **not field accuracy**. The next phase replaces both channels with our own synchronised recordings from the ESP32 node and retrains with the same scripts.
+
+Class mapping from ESC-50: normal/noise = rain, wind, thunderstorm, crickets, insects, birds, dog, cow · walk/run = footsteps · vehicle = engine, train · climbing/cutting = hand saw, chainsaw. **Digging is not in ESC-50**, so it waits for our own field data.
+
+## Phase-1 results (5-fold CV, split by recording)
+
+| Model | Accuracy | Macro F1 | False alarms (noise recordings, after gate) | Threat recordings detected (after gate) |
+|---|---|---|---|---|
+| S1 vibration (simulated) | 0.77 | 0.70 | 5.5% | 87.0% |
+| S2 acoustic (ESC-50) | 0.69 | 0.58 | 7.4% | 42.0% |
+| **S1+S2 fused** | **0.85** | **0.76** | **1.6%** | 82.5% |
+
+Fusion gives the best accuracy and cuts false alarms by about 3–5x compared with either sensor alone. Walk/Run is the weakest class (only 40 footstep recordings in ESC-50; often confused with noise). One caveat: because the two channels are paired by class rather than recorded together, their errors are more independent than they will be in the field, so the fusion gain is probably optimistic. Full numbers are in `outputs/metrics.json` and `outputs/report.txt`.
+
+## Run it
+
+```bat
+cd ml
+pip install -r requirements.txt
+python build_dataset.py        :: downloads ESC-50 (~600 MB) the first time, writes data/features.npz
+python train.py                :: ablation, metrics, charts in outputs/, models in models/
+python export_esp32.py         :: outputs/sentrymesh_model.h for the ESP32 firmware
+```
+
+`data/features.npz` is included, so you can skip `build_dataset.py` (and the download) and go straight to `train.py`.
+
+## Live demo: classify a sound
+
+`predict_audio.py` uses the **robust acoustic model** from `train_robust.py`: gradient-boosted trees trained on ESC-50 folds 1–4 **plus 4 augmented copies of every recording** that imitate a cheap speaker and laptop mic (bass cut, room echo, background noise, volume changes, clipping). By default it uses an **ensemble**: 30% the small Random Forest + 70% the robust model (probabilities averaged), and it also prints each model's own answer. `--robust` or `--small` uses one model only.
+
+| Unseen fold 5 (101 recordings) | Clean | Laptop-mic-like (degraded) |
+|---|---|---|
+| Small Random Forest (ESP32) | 77% correct, 69% avg confidence | 65% correct, 68% confidence |
+| Robust model (boosting + augmentation) | 80% correct, 86% confidence | **77% correct, 80% confidence** |
+| **Ensemble (default)** | **84% correct**, 79% confidence | 76% correct, 74% confidence |
+
+The model was trained on ESC-50 folds 1–4. Everything in `demo_clips/` is from fold 5, which that model never saw. Files are named after their true ESC-50 category, so the script marks each result correct or wrong and prints a score.
+
+```bat
+python predict_audio.py demo_clips\footsteps_2.wav    :: one recording, with per-window predictions
+python predict_audio.py demo_clips                    :: 13 sample recordings (10/13 correct)
+python predict_audio.py demo_clips\all_unseen         :: all 101 unseen recordings (84/101 = 83% correct)
+python predict_audio.py --mic 5                       :: record 5 s from the laptop mic and classify
+```
+
+Accuracy is about 80% per whole recording (window probabilities averaged). The live-mic mode works, but expect more mistakes than with files. Turn off Windows mic noise suppression / audio enhancements first, because they filter out steady sounds such as engines. The laptop mic, the room and a phone speaker all differ from the ESC-50 recordings the model learned from, which is exactly why the next phase retrains on recordings from our own ESP32 mic.
+
+## Live: ESP32 mic → model → dashboard
+
+1. Flash `firmware/sensor_stream/sensor_stream.ino` to the ESP32-S3 (Board: ESP32S3 Dev Module, USB CDC On Boot: Enabled). It streams the mic (GPIO4) and piezo (GPIO5) at 4 kHz over USB.
+2. **Close the Arduino Serial Monitor** (only one program can use the port).
+3. Start the broker, backend and dashboard as usual, then:
+
+```bat
+python live_mic_bridge.py --port COM12
+```
+
+It calibrates for 3 s (stay quiet), then classifies the mic every 0.5 s. When the same intrusion class appears on 2 windows in a row with ≥ 50% confidence, it sends an alert (`verified: false`, no CCTV yet) to the backend, and the dashboard shows it live. Node `node_01` appears online with heartbeats.
+
+Options: `--no-mqtt` (print only), `--conf 0.6` (stricter), `--legacy` (old ESC-50 ensemble instead of the device model), `--small` / `--robust` (one old model only), `--no-piezo-model` (vibration detector only), `--record session1` (also saves raw mic + piezo to `session1.wav` for future training), `--wav file.wav` (test without the ESP32: a 2-channel 4 kHz device recording such as `real/R1/s1_A_dig_5m_01.wav` is replayed as raw mic + piezo; any other file as mic only with a quiet simulated piezo), `--no-telemetry`.
+
+What the bridge sends (Phase 5): the alert keeps the backend's format and adds `vibration`, `vib_class`, `vib_conf`
+(the backend ignores extra fields; `verified` stays false). Telemetry (for the correlator) adds `vibration`,
+`piezo_health`, `vib_class`, `vib_conf`; every heartbeat carries `piezo_health` (sent at once when it changes).
+The **mic model alone** decides the alert class and confidence; the piezo outputs are reported next to it.
+Console: `HH:MM:SS  loud 3.5x  sound  mic Digging 98%  vib vibration Digging 40%`.
+
+## Mic model: device-adapted (Phase 5)
+
+`models/acoustic_device.joblib` (card: `models/acoustic_device_card.json`), loaded by default by `predict_audio.py`
+and `live_mic_bridge.py` (`--legacy` = old ESC-50 models). 5 classes: normal_noise, walk_run, digging,
+climbing_cutting, vehicle.
+
+- **Data:** 56 takes / 3304 one-second windows recorded **through our node** (mic + ADC) with `record_session.py`:
+  sounds played near the node at two spots (rounds R1, R4 = spot A; R5, R6 = spot B; `real/`), plus live walking
+  takes. Plus 8790 ESC-50 windows (clean, and mixed with background from our recordings).
+- **Training** (`train_device.py`, recipe chosen by `improve.py` on held-out rounds/spots, `outputs/real/improve.txt`):
+  HistGradientBoosting on the 30 acoustic features; device windows weighted x3; class probabilities averaged over
+  3 windows (causal; in the bridge the history restarts after a quiet window).
+- **Held-out results (from the card, smoothing 3, 5 classes, chance ~0.20):**
+
+  | Split | window acc | macro-F1 | take acc |
+  |---|---|---|---|
+  | leave-one-round-out | 0.49 | 0.48 | 0.64 |
+  | spot A -> spot B | 0.44 | 0.42 | 0.54 |
+  | spot B -> spot A | 0.39 | 0.32 | 0.46 |
+
+  The zero-shot ESC-50 ensemble on the same device recordings: window acc 0.33, macro-F1 0.27 (4 classes, dig
+  excluded; `outputs/real/report.txt`). So the ~83% ESC-50 figure does **not** transfer to our device; the device
+  model is better but still weak across spots. The final model is trained on **all** rounds, so replaying a
+  `real/` recording through it is not a test (it has seen it).
+- Re-run: `python real_eval.py`, `python improve.py`, `python train_device.py` (needs `real/` and the ESC-50 audio).
+
+## Vibration (piezo): rule-based detector + simulation-trained classifier (Phase 5)
+
+1. `vibration_detector.py` (rule-based, no training): calibrated on the bridge's quiet calibration windows (raw
+   piezo counts); per window `level` = none / vibration (RMS >= 3x quiet, or a sharp impulse) / strong (>= 30x:
+   knock, handling, tamper) and `health` = ok / stuck (no variation) / offset (mid level > 300 counts off for 4
+   windows). A faulty sensor reports level none. `python vib_check.py` runs it on the field recordings.
+2. `models/piezo_sim.joblib` (`train_piezo.py`, card `models/piezo_sim_card.json`): Random Forest on
+   `vibration_features`, trained on **simulated** class signatures (`simulate_vibration.py` + a digging model) added
+   to **real quiet piezo noise** from our node (rounds R1, R4). It runs only when level != none.
+   - **74% accuracy (macro-F1 0.75) on a simulated test set** (noise from unseen rounds R5, R6; chance 0.20).
+   - **Field validation pending:** in the recording session the piezo was not ground-coupled (held against the
+     playback phone); on those windows it scores 0.21, which is not a valid field test. Needs ground-coupled takes.
+
+Test without hardware: `python -m pytest -q test_bridge_piezo.py` (fake piezo: quiet, knocks, stuck, offset).
+
+## Send model predictions to the dashboard
+
+With the MQTT broker and backend running:
+
+```bat
+python replay_to_dashboard.py --node node_01 --interval 3
+```
+
+This replays the 101 fold-5 recordings that the hold-out model never saw. Each recording is classified window by window, passed through the gate, and published as an alert in the exact ESP32 packet format (`verified: false`, because no CCTV result is fused in the replay). The terminal shows the true label next to each prediction. Use `--dry-run` to print without MQTT.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `config.py` | Sample rate, windows, class mapping, gate settings, model size |
+| `features.py` | NumPy feature extraction (port this maths to the firmware) |
+| `simulate_vibration.py` | Simulated piezo signals (placeholder until field data) |
+| `build_dataset.py` | Windows ESC-50 audio, pairs with simulated vibration, extracts features |
+| `train.py` | Cross-validated ablation (S1, S2, S1+S2), gate evaluation, plots, saved models |
+| `export_esp32.py` | Random Forest → C header via micromlgen |
+| `train_robust.py` | Augmented, gradient-boosted acoustic model for live demos (needs the ESC-50 audio) |
+| `predict_audio.py` | Classify an audio file, a folder, or the laptop mic |
+| `live_mic_bridge.py` | Live ESP32 mic → model → MQTT alerts → dashboard |
+| `record_session.py` | Guided recording of device takes (mic + piezo, 2-channel wav + metadata.csv) |
+| `real/`, `real_eval.py`, `improve.py`, `train_device.py` | Device recordings, their evaluation, recipe search, final device mic model |
+| `vibration_detector.py`, `vib_check.py` | Rule-based piezo vibration detector + health; check on field recordings |
+| `train_piezo.py` | Simulation-trained piezo classifier (`models/piezo_sim.joblib`) |
+| `test_bridge_piezo.py` | Fake-piezo unit tests for the bridge |
+| `firmware/sensor_stream/` | ESP32-S3 firmware streaming mic + piezo at 4 kHz |
+| `make_figures.py` | Presentation graphs in outputs/figures/ |
+| `replay_to_dashboard.py` | Publishes hold-out predictions to the backend over MQTT |
+
+## Public datasets checked
+
+- **Paired piezo + microphone at a fence:** none found. The fence-vibration papers we cite (for example Mudraje et al., IEEE Access 2024, accelerometer; Moiz et al., 2026, geophone) used their own recordings.
+- **Digging:** not in ESC-50. The open Φ-OTDR (fibre-optic vibration) event dataset from Cao et al., 2023, *Results in Optics*, on GitHub, includes digging, walking, knocking, shaking and background noise. It is real vibration data, but from a fibre-optic sensor rather than a piezo, so it is a candidate for a vibration benchmark, not a drop-in replacement for our sensor.
+
+## Next phase
+
+1. Record synchronised piezo + mic windows on the ESP32 for each class (including digging), split by session.
+2. Re-run `build_dataset.py` on that data instead of ESC-50 + simulation, then `train.py` and `export_esp32.py`.
+3. Port `features.py` to the firmware, flash `sentrymesh_model.h`, and add CCTV decision-level fusion (S1+S2+S3 ablation).

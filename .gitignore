@@ -12,3 +12,8 @@ __pycache__/
 node_modules/
 dist/
 amqtt.yaml
+*.pyc
+*.bak
+ml/recordings/
+ml/data/*.npz
+ml/data/ESC-50/

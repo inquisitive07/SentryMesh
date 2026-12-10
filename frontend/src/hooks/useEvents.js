@@ -390,6 +390,7 @@ export function EventProvider({ children }) {
           firstSeenTime: node.first_seen ? parseDate(node.first_seen) : null,
           firmwareVersion: node.firmware_version || null,
           ip: node.ip || null,
+          piezoHealth: node.piezo_health || null,
           alertCount: node.alert_count !== undefined ? node.alert_count : 0,
           lastAlertAt: node.last_alert_at ? parseDate(node.last_alert_at) : null,
           lastEvent: null,

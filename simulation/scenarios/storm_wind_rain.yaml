@@ -1,0 +1,16 @@
+name: storm_wind_rain
+description: >
+  No intruder. Gusty wind for the whole run, heavy rain from 30 s to 150 s. Every node hears it.
+  Few or no alerts expected; any alert here is a false alarm.
+duration: 180
+events:
+  - id: wind
+    type: wind
+    start: 0
+    duration: 180
+    strength: 1.0
+  - id: rain
+    type: rain
+    start: 30
+    duration: 120
+    strength: 1.0

@@ -2,7 +2,7 @@ import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Server, Wifi, WifiOff, Clock, ShieldCheck, Activity, ArrowRight, Layers, Cpu, Globe } from 'lucide-react'
 import { useEvents } from '../hooks/useEvents'
-import { NodeStatusBadge, ClassBadge } from '../components/StatusBadge'
+import { NodeStatusBadge, ClassBadge, PiezoHealthBadge } from '../components/StatusBadge'
 import { formatNodeName, getClassLabel } from '../utils/labels'
 import { formatRelativeTime } from '../utils/time'
 
@@ -89,7 +89,10 @@ export default function Nodes() {
                       </h3>
                       <span className="font-mono text-[11px] text-slate-500">{node.id}</span>
                     </div>
-                    <NodeStatusBadge online={node.online} size="sm" />
+                    <div className="flex flex-col items-end gap-1.5">
+                      <NodeStatusBadge online={node.online} size="sm" />
+                      <PiezoHealthBadge health={node.piezoHealth} online={node.online} />
+                    </div>
                   </div>
 
                   {/* Node Metrics List */}

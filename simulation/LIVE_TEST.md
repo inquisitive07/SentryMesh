@@ -1,0 +1,54 @@
+# Live test: real node_01 + simulated nodes + correlator
+
+Goal: check that the real node (ESP32 mic/piezo via `ml\live_mic_bridge.py`) works inside the simulated mesh:
+its alerts AND telemetry reach the correlator, it combines with sim nodes into one incident, and it does not
+create false alarms on its own. node_01 is at s = 26.3 m on the DJ Hostel fence, between sim_02 (13.1 m) and
+sim_03 (39.4 m) (`config.yaml` `world.real_nodes`).
+
+## Setup (one cmd window each, from the repo root `C:\Users\mbara\Desktop\projects\SentryMesh`)
+Python windows first run `venv\Scripts\activate`. Close the Arduino Serial Monitor (it holds the COM port).
+
+| # | command | check |
+|---|---|---|
+| 1 | `amqtt -c simulation\amqtt.yaml` | broker listening on 1883 and 9001 |
+| 2 | `cd simulation && python -m sim.serve` | "8 sim nodes online, idle" |
+| 3 | `cd simulation && python -m correlator.run` | prints its log folder `runs\live_<timestamp>`: note it |
+| 4 | `cd ml && python live_mic_bridge.py --port COM12` (your port) | stay quiet 3 s: "Baseline loudness ... noise floor ... dBFS" |
+| 5 | `cd simulation\viewer && npm run dev` -> http://localhost:5174 | node_01 post with blue ring + REAL tag |
+| (opt) | `cd backend && uvicorn app:app --reload`, `cd frontend && npm run dev` | dashboard shows node_01 alerts |
+
+Write down the wall-clock time at the start of each test below (the bridge prints times on every line).
+
+## Tests
+1. **Start-up (1 min).** Correlator status line (every 5 s): `online` lists node_01 and sim_02..sim_09. Viewer: node_01
+   green. Bridge lines show `quiet` most of the time.
+2. **Quiet baseline (3 min).** Nobody near the node, normal room noise. Expected: no incident or WATCH with
+   node_01; node_01 mostly green (not yellow "raised") in the viewer.
+3. **Real node alone (2 min, sim idle).** Walk / stamp near node_01 for ~10 s, three times, 30 s apart.
+   Expected: node_01 alerts (bridge prints `>>> ALERT`) and a **WATCH** (amber) at about s = 26 m with
+   nodes = node_01 only. It should NOT be confirmed: one node is not enough by design.
+4. **Real + simulated together (3 min).** In the viewer start `intruder_walk_along_fence` (seed 1). The sim
+   walker passes node_01 between **t = 18 and 30 s** of the run (viewer timer). Walk/stamp at the real node during
+   exactly that time. Expected: one incident whose nodes include sim_02 / sim_03 AND node_01, confirmed, near
+   s = 20-35 m. Then repeat once making NO noise at node_01 (sim nodes alone) to compare.
+5. **Real noise in a simulated storm (3 min).** Start `storm_wind_rain`. After the weather banner shows
+   ENVIRONMENTAL, make walking noise at node_01 for ~10 s. Note whether the node_01 incident is shown, shown as
+   SUPPRESSED, or not raised at all. (The real node does not feel the simulated storm, so it looks like a local
+   peak: that is a limit of this mixed test, not of the correlator.)
+6. **Node offline (1 min).** Ctrl+C in the bridge window. Expected: node_01 offline (status topic) within a few
+   seconds, grey post, correlator status `offline node_01`, coverage gap between sim_02 and sim_03. Restart the bridge.
+7. **(Optional) alerts only.** Restart the bridge with `--no-telemetry` and repeat test 4: the incident should
+   still form from node_01's alert, but without node_01's level/class votes.
+
+Stop: Ctrl+C in every window (bridge first, so node_01 publishes "offline").
+
+## What to report back
+1. The output of `cd simulation && python -m correlator.live_summary runs\live_<timestamp>` (messages per node,
+   node_01 telemetry rate and excess over its floor, node_01 alerts, incidents that include node_01).
+2. The correlator window lines (NEW / CLOSED incidents) and the times you wrote down per test.
+3. Per test: what you expected vs what happened, and anything odd in the viewer.
+
+Things to look at: node_01 telemetry rate should be ~2/s (like sim nodes). At rest its excess over the noise floor
+should mostly stay below 4.5 dB (the correlator's level margin); if `live_summary` shows many quiet windows above it,
+the bridge's 3 s calibration was too quiet or too short for the room. That is a Phase 5 calibration item, not
+something to tune during the test.

@@ -1,0 +1,5 @@
+name: quiet_baseline
+description: >
+  Nothing happens: calm weather, no intruders. Measures the false alarm rate from sensor noise alone.
+duration: 180
+events: []

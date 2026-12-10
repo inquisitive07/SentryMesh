@@ -1,0 +1,111 @@
+# Phase 4 evaluation experiments (python -m evaluation.run_all [--quick] [--only E1,E2] [--seeds tuning]).
+# Base config = evaluation/frozen_config.yaml. Every run is scored in three modes:
+#   raw               every node alert is an alarm (no correlation)
+#   alerts_only       correlator confirmed incidents, telemetry ignored
+#   alerts_telemetry  correlator confirmed incidents, alerts + telemetry (the full system)
+
+seeds:
+  tuning: [1, 20]          # the only seeds that may be used to tune the correlator
+  evaluation: [101, 150]   # never used for tuning; the reported results. USED for v1 AND v2 (Phase 4b, incl. stress):
+                           # a v3 must be tuned on 1-20 (incl. stress scenarios) and evaluated on NEW seeds 151-200
+  new: [151, 200]          # Phase 5c (--seeds new): fresh seeds, never used before (measured vs assumed classifier)
+  quick: 5                 # --quick: the first 5 seeds of the chosen set
+
+# Matching an alarm to ground truth (evaluation/metrics.py):
+#   an alarm row matches an intrusion event if the event was active at some time in [t - grace_s, t] and its
+#   fence position then was within tolerance of the alarm position (arc distance along the fence).
+#   tolerance = tolerance_spacings x the site's BASELINE spacing (8 nodes), fixed for the site across the
+#   node-count sweep so that sparse layouts do not get a looser match.
+match:
+  tolerance_spacings: 2.0
+  grace_s: 5.0             # = correlator incident window (an incident row may lag its evidence by this much)
+  carryover_s: 5.0         # an incident already open when an event starts is credited with that event only by a
+                           # non-predicted row more than this long after the event's start (= incident window: by then
+                           # it must have had new evidence to still be open). Raw alerts are unaffected.
+
+sites:
+  dj_hostel: {}                                        # the active site of frozen_config.yaml (210.2 m)
+  rect_100x60:                                         # generic rectangle (320 m); scenarios, gate, cameras and
+    perimeter: [[0, 0], [100, 0], [100, 60], [0, 60]]  # node offset are mapped by arc length x (320/210.2), with
+                                                       # the same distance from the fence
+
+# Failure times for E5: each failed node dies at a uniformly random time in this window (s)
+failure_window_s: [5, 40]
+
+# Inline scenarios (the others are simulation/scenarios/<name>.yaml)
+inline_scenarios:
+  quiet_30min:     {duration: 1800, events: []}
+  storm_30min:
+    duration: 1800
+    events:
+      - {id: wind, type: wind, start: 0, duration: 1800, strength: 1.0}
+      - {id: rain, type: rain, start: 0, duration: 1800, strength: 1.0}
+  wind_only_30min:
+    duration: 1800
+    events: [{id: wind, type: wind, start: 0, duration: 1800, strength: 1.0}]
+  rain_only_30min:
+    duration: 1800
+    events: [{id: rain, type: rain, start: 0, duration: 1800, strength: 1.0}]
+  # Stress (Phase 4b, added before any v2 evaluation run): storm_30min + a stationary cutter at one spot for 3 min
+  # from minute 10 - does the own-baseline peak test (v2) lose a long stationary intrusion? DJ positions (the
+  # rectangle maps them by arc length, so they stay at a node / midway): sim_05 at s = 91.94, midway to sim_06 105.08.
+  storm_stationary_cutter_node:
+    duration: 1800
+    events:
+      - {id: wind, type: wind, start: 0, duration: 1800, strength: 1.0}
+      - {id: rain, type: rain, start: 0, duration: 1800, strength: 1.0}
+      - {id: cutter, type: climbing_cutting, start: 600, duration: 180, fence_s: 91.94}
+  storm_stationary_cutter_midway:
+    duration: 1800
+    events:
+      - {id: wind, type: wind, start: 0, duration: 1800, strength: 1.0}
+      - {id: rain, type: rain, start: 0, duration: 1800, strength: 1.0}
+      - {id: cutter, type: climbing_cutting, start: 600, duration: 180, fence_s: 105.08}
+
+experiments:
+  E1:
+    title: Per-scenario performance
+    scenarios: [intruder_walk_along_fence, intruder_climb_at_one_point, vehicle_at_gate, digging_near_post,
+                storm_wind_rain, storm_with_intruder, cctv_down_then_intruder, node_failure_during_intrusion,
+                quiet_baseline]
+  E2:
+    title: Weather false alarms (30 simulated minutes per run)
+    scenarios: [quiet_30min, storm_30min, wind_only_30min, rain_only_30min]
+    # run with the experiment, but kept out of its "no intruder" false-alarm tables/figures; reported in the
+    # v1 vs v2 comparison (evaluation/compare_v2.py): detection, confirmation delay, confirmation held after 60 s
+    stress_scenarios: [storm_stationary_cutter_node, storm_stationary_cutter_midway]
+  E2N:
+    title: Weather false alarms, non-uniform weather (travelling gusts, shelter, patchy rain)
+    # same scenarios and seeds as E2; only the simulated weather changes (sim_overrides may touch the simulation
+    # only, never the correlator or the node classifier). Values = config.yaml signal.environment.nonuniform.
+    scenarios: [quiet_30min, storm_30min, wind_only_30min, rain_only_30min]
+    stress_scenarios: [storm_stationary_cutter_node, storm_stationary_cutter_midway]
+    sim_overrides:
+      signal:
+        environment:
+          nonuniform: {enabled: true, front_speed_m_s: 5.0, shelter_std_db: 3.0, patch_std: 0.5,
+                       patch_size_m: 80.0, patch_drift_m_s: 2.0}
+  E3:
+    title: Node spacing
+    scenarios: [intruder_walk_along_fence, intruder_climb_at_one_point, vehicle_at_gate, digging_near_post]
+    sweep: {param: node_count, values: [6, 8, 10, 12, 16]}
+  E3R:
+    title: Node spacing, random node placement (placement-artefact check)
+    # as E3, but each seed shifts the whole node layout by a random fraction of a spacing, so the fixed scenario
+    # events sit at random positions relative to the nodes (E3 keeps the layout fixed: a fixed event can fall right
+    # next to a node for one count and midway between nodes for another)
+    scenarios: [intruder_walk_along_fence, intruder_climb_at_one_point, vehicle_at_gate, digging_near_post]
+    sweep: {param: node_count_random_phase, values: [6, 8, 10, 12, 16]}
+  E4:
+    title: Node accuracy sweep (confusion-matrix correct rate; 0.8 = frozen default)
+    scenarios: [intruder_walk_along_fence, intruder_climb_at_one_point, vehicle_at_gate, digging_near_post,
+                storm_wind_rain, quiet_baseline]
+    sweep: {param: node_accuracy, values: [0.6, 0.7, 0.8, 0.9]}
+  E5:
+    title: Node failure robustness (random nodes fail during the run)
+    scenarios: [intruder_walk_along_fence, intruder_climb_at_one_point]
+    sweep: {param: failed_nodes, values: [0, 1, 2, 3]}
+  E6:
+    title: Sensitivity to wrong-guess confidence (storm, 30 simulated minutes)
+    scenarios: [storm_30min]
+    sweep: {param: wrong_class_scale, values: [0.7, 0.85, 1.0]}

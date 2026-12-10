@@ -1,0 +1,12 @@
+name: intruder_walk_along_fence
+description: >
+  One person walks just inside the fence from the south-west, past the gate, round the
+  south-east corner and up the east side (s = 6.6 -> 95 m) at 1.4 m/s. Nodes sim_02..sim_05
+  should alert one after another.
+duration: 130
+events:
+  - id: intruder1
+    type: walk_run
+    start: 10
+    speed: 1.4
+    fence_path: {from_s: 6.6, to_s: 95, offset_m: 1.5}

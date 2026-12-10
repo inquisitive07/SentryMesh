@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SentryMesh offline replay</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f6f6f4; --panel:#ffffff; --text:#1d1d1d; --muted:#666; --line:#d9d9d6;
+          --ok:#2e9d4f; --detect:#e0a100; --alert:#d93636; --off:#9a9a9a; --watch:#e0a100; --inc:#d93636;
+          --actor:#6a4ce2; --fence:#3a3a3a; --gate:#257de0; --cam:#257de0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, "Segoe UI", Roboto, Arial, sans-serif; color:var(--text); background:var(--bg);
+         display:grid; grid-template-rows:auto auto 1fr auto; height:100vh; }
+  header { padding:10px 16px 4px; display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .sub { color:var(--muted); }
+  header .offline { margin-left:auto; font-size:12px; color:var(--muted); border:1px solid var(--line); border-radius:4px; padding:1px 6px; }
+  #banner { margin:0 16px; padding:6px 10px; border-radius:6px; background:#dfe9f7; color:#163a66; font-weight:600; visibility:hidden; }
+  main { display:grid; grid-template-columns:1fr 300px; gap:12px; padding:8px 16px; min-height:0; }
+  #wrap { position:relative; background:var(--panel); border:1px solid var(--line); border-radius:8px; min-height:0; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; }
+  aside { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; overflow:auto; min-height:0; }
+  aside h2 { font-size:13px; margin:6px 0 6px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  .legend div { display:flex; align-items:center; gap:8px; margin:3px 0; }
+  .sw { width:12px; height:12px; border-radius:50%; display:inline-block; flex:none; }
+  .ring { background:transparent; border:2px solid; }
+  #log { font:12px/1.35 Consolas, monospace; }
+  #log div { padding:2px 0; border-bottom:1px solid #f0f0ee; }
+  #log .c { color:var(--inc); font-weight:600; } #log .w { color:#9a6d00; } #log .s { color:var(--off); }
+  footer { display:flex; align-items:center; gap:12px; padding:8px 16px 12px; }
+  button { font:inherit; padding:5px 14px; border:1px solid #bbb; background:#fff; border-radius:6px; cursor:pointer; min-width:80px; }
+  #time { font-variant-numeric:tabular-nums; min-width:110px; }
+  #scrub { flex:1; }
+  label { color:var(--muted); display:flex; align-items:center; gap:6px; }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><span class="sub" id="sub"></span><span class="offline">offline replay - recorded run, not live</span></header>
+<div id="banner"></div>
+<main>
+  <div id="wrap"><canvas id="cv"></canvas></div>
+  <aside>
+    <h2>Legend</h2>
+    <div class="legend">
+      <div><span class="sw" style="background:var(--ok)"></span>node online, quiet</div>
+      <div><span class="sw" style="background:var(--detect)"></span>node detects something</div>
+      <div><span class="sw" style="background:var(--alert)"></span>node alert</div>
+      <div><span class="sw" style="background:var(--off)"></span>node offline</div>
+      <div><span class="sw" style="background:var(--actor)"></span>true intruder / vehicle (ground truth)</div>
+      <div><span class="sw ring" style="border-color:var(--watch)"></span>WATCH (one node, unconfirmed)</div>
+      <div><span class="sw ring" style="border-color:var(--inc)"></span>INCIDENT (confirmed) + track trail</div>
+      <div><span class="sw ring" style="border-color:var(--off)"></span>suppressed as weather</div>
+      <div><span class="sw ring" style="border-color:var(--cam);border-style:dashed"></span>CCTV coverage</div>
+    </div>
+    <h2>Correlator log</h2>
+    <div id="log"></div>
+  </aside>
+</main>
+<footer>
+  <button id="play">Play</button>
+  <span id="time"></span>
+  <input id="scrub" type="range" min="0" value="0" step="1">
+  <label>speed <input id="speed" type="range" min="-1" max="5" step="1" value="1"> <span id="speedv"></span></label>
+</footer>
+<script>
+const D = /*__DATA__*/null;
+const L = D.layout, tick = D.tick, N = D.frames;
+const $ = id => document.getElementById(id);
+$("title").textContent = D.title;
+$("sub").textContent = [D.subtitle, D.run].filter(Boolean).join(" · ");
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = {ok:css("--ok"), detect:css("--detect"), alert:css("--alert"), off:css("--off"), watch:css("--watch"),
+           inc:css("--inc"), actor:css("--actor"), fence:css("--fence"), gate:css("--gate"), cam:css("--cam")};
+
+// ---- geometry: fit fence + actors + cameras into the canvas (y up = north)
+let xs = [], ys = [];
+L.perimeter.forEach(p => { xs.push(p[0]); ys.push(p[1]); });
+Object.values(D.actors).forEach(a => a.pts.forEach(p => { xs.push(p[1]); ys.push(p[2]); }));
+L.cameras.forEach(c => { xs.push(c.center[0] - c.radius_m, c.center[0] + c.radius_m); ys.push(c.center[1] - c.radius_m, c.center[1] + c.radius_m); });
+const bb = {x0: Math.min(...xs) - 8, x1: Math.max(...xs) + 8, y0: Math.min(...ys) - 8, y1: Math.max(...ys) + 8};
+const cv = $("cv"), ctx = cv.getContext("2d");
+let scale = 1, ox = 0, oy = 0, dpr = 1;
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  const r = cv.getBoundingClientRect();
+  cv.width = r.width * dpr; cv.height = r.height * dpr;
+  scale = Math.min(r.width / (bb.x1 - bb.x0), r.height / (bb.y1 - bb.y0));
+  ox = (r.width - scale * (bb.x1 - bb.x0)) / 2; oy = (r.height - scale * (bb.y1 - bb.y0)) / 2;
+  draw();
+}
+const X = x => ox + (x - bb.x0) * scale, Y = y => oy + (bb.y1 - y) * scale;
+
+// ---- time state
+let k = 0, playing = false, speed = 2, last = null;
+const speeds = [0.5, 1, 2, 5, 10, 20, 50];
+function setSpeed() { speed = speeds[+$("speed").value + 1]; $("speedv").textContent = speed + "x"; }
+setSpeed();
+$("scrub").max = N - 1;
+
+// incidents sorted by t; index for "latest row per incident up to t"
+const INC = D.incidents.slice().sort((a, b) => a[0] - b[0]);
+function incidentsAt(t) {
+  const cur = new Map(), trails = new Map();
+  for (const r of INC) {
+    if (r[0] > t + 1e-6) break;
+    cur.set(r[1], r);
+    if (r[7] && !r[9]) { if (!trails.has(r[2])) trails.set(r[2], []); trails.get(r[2]).push(r); }
+  }
+  return {cur, trails};
+}
+function actorAt(a, kk) {
+  // latest sample at or before kk, only if the actor is active at kk (has a sample at kk)
+  let lo = 0, hi = a.pts.length - 1, best = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (a.pts[m][0] <= kk) { best = m; lo = m + 1; } else hi = m - 1; }
+  return best;
+}
+
+function draw() {
+  const t = k * tick;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  // cameras
+  const camDown = id => D.cctv_outages.some(o => (o.camera === id || o.camera === "all") && t >= (o.start || 0) && t < (o.end ?? 1e9));
+  for (const c of L.cameras) {
+    ctx.beginPath(); ctx.arc(X(c.center[0]), Y(c.center[1]), c.radius_m * scale, 0, 2 * Math.PI);
+    ctx.setLineDash([5, 4]); ctx.strokeStyle = camDown(c.id) ? C.off : C.cam; ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = camDown(c.id) ? C.off : C.cam; ctx.font = "11px system-ui";
+    ctx.fillText(c.id + (camDown(c.id) ? " (down)" : ""), X(c.center[0]) + 4, Y(c.center[1]) - c.radius_m * scale - 3);
+  }
+  // fence
+  ctx.beginPath();
+  L.perimeter.forEach((p, i) => i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])));
+  ctx.closePath(); ctx.strokeStyle = C.fence; ctx.lineWidth = 2.5; ctx.stroke();
+  // gate
+  ctx.beginPath(); ctx.arc(X(L.gate.xy[0]), Y(L.gate.xy[1]), Math.max(3, L.gate.width_m / 2 * scale), 0, 2 * Math.PI);
+  ctx.fillStyle = C.gate; ctx.globalAlpha = 0.35; ctx.fill(); ctx.globalAlpha = 1;
+  ctx.fillStyle = C.gate; ctx.font = "11px system-ui"; ctx.textAlign = "right"; ctx.fillText("gate", X(L.gate.xy[0]) - 8, Y(L.gate.xy[1]) - 6); ctx.textAlign = "left";
+  // actor trails + actors (truth)
+  for (const [id, a] of Object.entries(D.actors)) {
+    const i = actorAt(a, k);
+    if (i < 0) continue;
+    const active = a.pts[i][0] === k;
+    ctx.beginPath(); let started = false;
+    for (let j = 0; j <= i; j++) { if (a.pts[j][0] < k - 120 / tick) continue;
+      const [_, x, y] = a.pts[j]; started ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y)); started = true; }
+    ctx.strokeStyle = C.actor; ctx.globalAlpha = active ? 0.45 : 0.15; ctx.setLineDash([2, 3]); ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    if (!active) continue;
+    const [, x, y] = a.pts[i];
+    ctx.beginPath();
+    if (a.type === "vehicle") ctx.rect(X(x) - 6, Y(y) - 4, 12, 8); else ctx.arc(X(x), Y(y), 5, 0, 2 * Math.PI);
+    ctx.fillStyle = C.actor; ctx.fill();
+    ctx.font = "11px system-ui"; ctx.textAlign = "center"; ctx.fillText(`${id} (${a.type})`, X(x), Y(y) + 18); ctx.textAlign = "left";
+  }
+  // incidents + track trails
+  const {cur, trails} = incidentsAt(t);
+  for (const rows of trails.values()) {
+    const recent = rows.filter(r => r[0] >= t - 90);
+    if (recent.length < 2) continue;
+    ctx.beginPath(); recent.forEach((r, i) => i ? ctx.lineTo(X(r[5]), Y(r[6])) : ctx.moveTo(X(r[5]), Y(r[6])));
+    ctx.strokeStyle = C.inc; ctx.globalAlpha = 0.6; ctx.lineWidth = 3; ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  for (const r of cur.values()) {
+    const [tr, iid, tid, status, cls, x, y, conf, supp, pred] = r;
+    if (status === "closed" && t - tr > 3) continue;
+    const col = supp ? C.off : (conf ? C.inc : C.watch);
+    const fade = status === "closed" ? 0.35 : 1;
+    ctx.globalAlpha = fade;
+    ctx.beginPath(); ctx.arc(X(x), Y(y), conf ? 13 : 10, 0, 2 * Math.PI);
+    ctx.lineWidth = conf ? 3 : 2; ctx.strokeStyle = col; if (pred) ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = col; ctx.font = "bold 11px system-ui";
+    const tag = supp ? "WEATHER" : (conf ? "INCIDENT" : "WATCH");
+    ctx.fillText(`${tag} ${cls || "?"}${pred ? " (predicted)" : ""}`, X(x) + 12, Y(y) - 15);
+    ctx.globalAlpha = 1;
+  }
+  // nodes on top
+  for (const nd of L.nodes) {
+    const st = (D.states[nd.id] || "")[k] || ".";
+    const col = {".": C.ok, d: C.detect, a: C.alert, o: C.off}[st];
+    ctx.beginPath(); ctx.arc(X(nd.xy[0]), Y(nd.xy[1]), st === "a" ? 7.5 : 6, 0, 2 * Math.PI);
+    ctx.fillStyle = col; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
+    ctx.fillStyle = "#333"; ctx.font = "11px system-ui"; ctx.fillText(nd.id + (st === "o" ? " offline" : ""), X(nd.xy[0]) + 9, Y(nd.xy[1]) + 13);
+  }
+  // scale bar
+  const m = [5, 10, 20, 50, 100].find(v => v * scale > 60) || 100;
+  const r = cv.getBoundingClientRect();
+  ctx.fillStyle = "#333"; ctx.fillRect(14, r.height - 18, m * scale, 3); ctx.font = "11px system-ui"; ctx.fillText(m + " m", 14, r.height - 24);
+  // weather banner
+  const w = D.weather.filter(e => t >= e.start && t < e.end);
+  const b = $("banner");
+  b.style.visibility = w.length ? "visible" : "hidden";
+  b.textContent = w.length ? "Weather: " + w.map(e => `${e.type} (strength ${e.strength})`).join(" + ") : ".";
+  $("time").textContent = `t = ${t.toFixed(1)} s / ${((N - 1) * tick).toFixed(0)} s`;
+  $("scrub").value = k;
+  drawLog(t);
+}
+
+// log of new / confirmed / closed incident messages up to t
+const LOG = [];
+{ const seen = new Map();
+  for (const r of INC) {
+    const [t, iid, tid, status, cls, , , conf, supp, , nodes, ver, s] = r;
+    const prev = seen.get(iid); seen.set(iid, r);
+    const tag = supp ? "weather" : (conf ? "INCIDENT" : "watch");
+    if (status === "new" || status === "closed" || (prev && prev[7] !== conf) || (prev && prev[8] !== supp))
+      LOG.push({t, cls: supp ? "s" : (conf ? "c" : "w"),
+                txt: `${t.toFixed(1)}s ${status === "closed" ? "closed" : tag} ${iid} ${cls || "?"} s=${s.toFixed(0)}m ${nodes}`});
+  } }
+let logShown = -1;
+function drawLog(t) {
+  let n = 0; while (n < LOG.length && LOG[n].t <= t + 1e-6) n++;
+  if (n === logShown) return; logShown = n;
+  $("log").innerHTML = LOG.slice(Math.max(0, n - 40), n).reverse()
+    .map(e => `<div class="${e.cls}">${e.txt.replace(/</g, "&lt;")}</div>`).join("") || "<div>(nothing yet)</div>";
+}
+
+function frame(ts) {
+  if (playing) {
+    if (last !== null) {
+      const adv = (ts - last) / 1000 * speed / tick;
+      k = Math.min(N - 1, k + adv);
+      if (k >= N - 1) { playing = false; $("play").textContent = "Play"; }
+    }
+    last = ts;
+    const kk = k; k = Math.floor(k); draw(); k = kk;
+  }
+  requestAnimationFrame(frame);
+}
+$("play").onclick = () => { if (Math.floor(k) >= N - 1) k = 0; playing = !playing; last = null; $("play").textContent = playing ? "Pause" : "Play"; };
+$("scrub").oninput = e => { k = +e.target.value; last = null; const kk = k; draw(); k = kk; };
+$("speed").oninput = setSpeed;
+document.addEventListener("keydown", e => { if (e.code === "Space") { e.preventDefault(); $("play").click(); } });
+window.addEventListener("resize", () => { const kk = k; k = Math.floor(k); resize(); k = kk; });
+// #t=60 starts at 60 s; #t=60&play starts playing
+{ const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get("t")) k = Math.max(0, Math.min(N - 1, Math.round(+h.get("t") / tick)));
+  if (h.has("play")) { playing = true; $("play").textContent = "Pause"; } }
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

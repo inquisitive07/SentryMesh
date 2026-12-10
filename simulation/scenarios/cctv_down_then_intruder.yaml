@@ -1,0 +1,18 @@
+name: cctv_down_then_intruder
+description: >
+  A climb near the gate at 5-15 s is seen by the gate camera (verified=true). All CCTV goes down
+  at 30 s. A second climb at the same spot at 50-70 s gives verified=false (cloud fallback case).
+duration: 90
+cctv_outages:
+  - {camera: all, start: 30}
+events:
+  - id: climb_seen
+    type: climbing_cutting
+    start: 5
+    duration: 10
+    fence_s: 29.6
+  - id: climb_unseen
+    type: climbing_cutting
+    start: 50
+    duration: 20
+    fence_s: 29.6

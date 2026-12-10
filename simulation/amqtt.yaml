@@ -1,0 +1,12 @@
+# Local MQTT broker for the demo: amqtt -c simulation\amqtt.yaml   (from the repo root, venv active)
+# TCP 1883: nodes, backend, simulator, correlator.   WebSocket 9001: the browser 3D viewer (mqtt.js).
+listeners:
+  default:
+    type: tcp
+    bind: 0.0.0.0:1883
+  ws-viewer:
+    type: ws
+    bind: 127.0.0.1:9001
+plugins:
+  amqtt.plugins.authentication.AnonymousAuthPlugin:
+    allow_anonymous: true

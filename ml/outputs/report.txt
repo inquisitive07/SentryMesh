@@ -1,0 +1,41 @@
+=== S1 vibration (simulated) ===
+                  precision    recall  f1-score   support
+
+    Normal/Noise      0.867     0.774     0.818      2547
+        Walk/Run      0.332     0.490     0.396       343
+         Vehicle      0.711     0.899     0.794       704
+Climbing/Cutting      0.862     0.768     0.812       698
+
+        accuracy                          0.771      4292
+       macro avg      0.693     0.733     0.705      4292
+    weighted avg      0.798     0.771     0.779      4292
+
+Gated (>= 2 windows, conf >= 0.6): false alarms on 5.5% of noise clips, detection on 87.0% of threat clips
+
+=== S2 acoustic (ESC-50) ===
+                  precision    recall  f1-score   support
+
+    Normal/Noise      0.749     0.837     0.791      2547
+        Walk/Run      0.500     0.370     0.425       343
+         Vehicle      0.502     0.450     0.475       704
+Climbing/Cutting      0.729     0.585     0.649       698
+
+        accuracy                          0.695      4292
+       macro avg      0.620     0.561     0.585      4292
+    weighted avg      0.685     0.695     0.686      4292
+
+Gated (>= 2 windows, conf >= 0.6): false alarms on 7.4% of noise clips, detection on 42.0% of threat clips
+
+=== S1+S2 fused ===
+                  precision    recall  f1-score   support
+
+    Normal/Noise      0.863     0.911     0.886      2547
+        Walk/Run      0.629     0.440     0.518       343
+         Vehicle      0.826     0.857     0.841       704
+Climbing/Cutting      0.883     0.802     0.841       698
+
+        accuracy                          0.847      4292
+       macro avg      0.800     0.752     0.772      4292
+    weighted avg      0.842     0.847     0.842      4292
+
+Gated (>= 2 windows, conf >= 0.6): false alarms on 1.6% of noise clips, detection on 82.5% of threat clips

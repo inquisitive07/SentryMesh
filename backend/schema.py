@@ -7,7 +7,7 @@ import json
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class IntrusionClass(str, Enum):
@@ -38,6 +38,14 @@ class Heartbeat(BaseModel):
     firmware_version: str | None = Field(default=None, max_length=64)
     ip: str | None = Field(default=None, max_length=64)
     uptime_s: int | None = Field(default=None, ge=0)
+    # Piezo sensor health from the node's vibration detector: "ok" | "stuck" | "offset". Absent = not reported.
+    # A malformed value (not a short string) is dropped, never rejects the heartbeat (the node stays online).
+    piezo_health: str | None = None
+
+    @field_validator("piezo_health", mode="before")
+    @classmethod
+    def _short_text_or_none(cls, v):
+        return v.strip().lower() if isinstance(v, str) and 0 < len(v.strip()) <= 16 else None
 
 
 def parse_status(payload: bytes) -> str | None:
