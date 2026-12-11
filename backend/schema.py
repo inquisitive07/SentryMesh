@@ -27,6 +27,20 @@ class Alert(BaseModel):
     cls: IntrusionClass = Field(alias="class")
     confidence: float = Field(ge=0.0, le=1.0)
     verified: bool
+    # Optional node threat score (node_01 bridge: 1 - P(normal_noise)), 0-1. Absent = not reported.
+    # A malformed or out-of-range value is dropped, never rejects the alert.
+    threat: float | None = None
+
+    @field_validator("threat", mode="before")
+    @classmethod
+    def _unit_float_or_none(cls, v):
+        if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+            return None
+        try:
+            x = float(v)
+        except ValueError:
+            return None
+        return round(x, 4) if 0.0 <= x <= 1.0 else None
 
 
 class Heartbeat(BaseModel):
