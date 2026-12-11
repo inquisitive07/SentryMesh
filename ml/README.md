@@ -119,6 +119,37 @@ d2343da2c17c) -> `outputs/real/threat.json`. Threat = any of the 4 intrusion cla
 So "is something there" is much more reliable than "what is it" (5-class window accuracy 0.39-0.49 above), but
 about a third of noise windows still score >= 0.5: the score is shown with the alert, not used to raise alerts.
 
+### Pretrained embeddings (YAMNet) tested, not deployed (Phase 5d)
+
+Question: do YAMNet embeddings (AudioSet-pretrained, TF Hub) beat our 30 MFCC features with the same protocol?
+`embeddings.py` (4 kHz -> 16 kHz, [mean, std] of the 0.96 s frame embeddings = 2048-d) and `embed_eval.py` (same
+audio for both feature types, identical ESC-50 mixes per split; HGB and logistic regression; real-only and
+"+ESC clean+mixed, real x3"; LORO and spot A<->B; 3-window smoothing). Full tables: `outputs/real/embeddings.md`.
+**Limitation:** our audio has no content above 2 kHz, while YAMNet's mel bands go to 7.5 kHz (upper bands empty).
+
+Decision rule, declared before the run: deploy only if embed + logistic regression + "clean+mixed, real x3" beats
+MFCC + HGB (the deployed recipe, same run) by >= 0.05 on LORO smoothed window accuracy AND is not worse on spot A->B.
+
+| smoothed window acc / macro-F1 / take acc | LORO | spot A->B | spot B->A | threat AUC LORO / A->B / B->A |
+|---|---|---|---|---|
+| MFCC + HGB (baseline) | 0.53 / 0.51 / 0.68 | 0.43 / 0.41 / 0.46 | 0.40 / 0.32 / 0.43 | 0.83 / 0.84 / 0.87 |
+| embed + LR (primary) | 0.53 / 0.51 / 0.71 | 0.45 / 0.44 / 0.57 | 0.55 / 0.51 / 0.68 | 0.83 / 0.78 / 0.88 |
+
+**Result: keep MFCC.** LORO delta +0.001 (needed +0.05); A->B +0.026 (passes). No other embedding config would have
+passed either. The bridge and the ESP32 keep the MFCC model; `acoustic_device.joblib` is unchanged. The MFCC
+baseline scored LORO 0.53 here vs 0.49 on the card (different random ESC mixes), so mixing alone moves results by ~0.04.
+
+**Post-hoc observation (not part of the rule, not a basis for deployment):** across spots, embeddings do better.
+B->A 0.55 vs 0.40 window acc (macro-F1 0.51 vs 0.32), and every embedding config scores >= 0.45 in both spot
+directions, where the best MFCC config scores 0.43 / 0.40. Within a spot (LORO) they are equal. Threat-vs-no-threat
+is not better (A->B AUC 0.78 vs 0.84). This rests on 2 spots from a single day, chosen after seeing the results. To
+test it honestly, record a new spot/day and declare the cross-spot rule before scoring.
+
+Re-run (cmd, needs `pip install tensorflow==2.22.0 tensorflow-hub`): `python embed_eval.py extract mfcc`,
+`python embed_eval.py extract embed` (~34k windows, long), `python embed_eval.py eval`; caches in
+`data/emb_cache/` and the YAMNet download in `models/tfhub_cache/` (both gitignored). `python embeddings.py --bench`
+= per-window latency.
+
 ## Vibration (piezo): rule-based detector + simulation-trained classifier (Phase 5)
 
 1. `vibration_detector.py` (rule-based, no training): calibrated on the bridge's quiet calibration windows (raw
@@ -159,6 +190,7 @@ This replays the 101 fold-5 recordings that the hold-out model never saw. Each r
 | `live_mic_bridge.py` | Live ESP32 mic → model → MQTT alerts → dashboard |
 | `record_session.py` | Guided recording of device takes (mic + piezo, 2-channel wav + metadata.csv) |
 | `real/`, `real_eval.py`, `improve.py`, `train_device.py` | Device recordings, their evaluation, recipe search, final device mic model |
+| `embeddings.py`, `embed_eval.py` | Phase 5d: YAMNet embeddings vs MFCC (tested, not deployed; `outputs/real/embeddings.md`) |
 | `vibration_detector.py`, `vib_check.py` | Rule-based piezo vibration detector + health; check on field recordings |
 | `train_piezo.py` | Simulation-trained piezo classifier (`models/piezo_sim.joblib`) |
 | `test_bridge_piezo.py` | Fake-piezo unit tests for the bridge |

@@ -7,21 +7,16 @@
   101-150, stress test + diagnosis; v2 recommended for ~26 m spacing only) | Phase 5: in progress (2026-12-10:
   device mic model + piezo integrated in the bridge; calibration of CAL constants not started) | Phase 5c (measured
   node classifier option): done 2026-12-10 | Phase 4c (correlator v3 for the measured classifier): done 2026-12-11
-  (tuned on 1-20, final eval 201-250; v3 chosen as the live config from that table)
+  (tuned on 1-20, final eval 201-250; v3 chosen as the live config from that table) | Phase 5d (YAMNet embeddings
+  for the mic model): done 2026-12-11, result KEEP MFCC (rule declared before the run)
 
 ## How to run (current)
 From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simulation\requirements.txt` (once).
 - Tests: `cd simulation && python -m pytest -q` (79 tests: 12 sim + 29 correlator + 9 geo/serve/sites + 29 evaluation)
-- Evaluation: `python -m evaluation.run_all [--quick] [--only E1,E2] [--force] [--rescore] [--report-only] [--workers N]`
-  (quick ~3.5 min; full 9200 runs ~1 h, 4 workers; resumable) -> `evaluation/results/` summary.md, key_results.md,
-  `E*/results.csv`, figures. v2: `--config v2` -> `results_v2/` (+ `v1_vs_v2.md`); tuning `python -m evaluation.tune_v2
-  build|eval` (seeds 1-20); diagnosis `python -m evaluation.diag_v2_cutter --weather uniform|T1`
-- Phase 4c: `python -m evaluation.tune_v3 build|eval|table <cands.yaml> --clf measured|assumed [--names] [--sets]
-  [--sites]` (seeds 1-20; candidates in `evaluation/tune_v3_candidates/`); final: `run_all --seeds v3eval --config
-  v1|v2|v3 [--classifier measured] --only E1,E2N,E5` + `compare_classifier --v3`
-- Phase 5c: `python -m evaluation.measured_confusion build` (re-runs ml/improve.py, minutes) -> measured_confusion.yaml;
-  `python -m evaluation.run_all --seeds new [--config v2] [--classifier measured] --only E1,E2N,E5` (4 folders);
-  `python -m evaluation.compare_classifier` -> `evaluation/classifier_compare.md`
+- Evaluation: `python -m evaluation.run_all [--quick] [--only E1,E2] [--force] [--rescore] [--report-only] [--workers N]
+  [--config v1|v2|v3] [--classifier measured] [--seeds tuning|new|v3eval]` (quick ~3.5 min; full ~1 h; resumable) ->
+  `evaluation/results*/`. Tuning/compare tools (`tune_v2`, `tune_v3`, `diag_v2_cutter`, `measured_confusion build`,
+  `compare_classifier [--v3]`): usage in their docstrings and in `tuning_v2.md` / `tuning_v3.md`.
 - Bridge (ml/, cmd): `python live_mic_bridge.py --port COM12 [--legacy] [--no-piezo-model]`; no ESP32:
   `python live_mic_bridge.py --wav real\R1\s1_A_dig_5m_01.wav --no-mqtt`; tests: `python -m pytest -q test_bridge_piezo.py` (6)
 - Live test with the real node: `LIVE_TEST.md`; then `python -m correlator.live_summary runs\live_<timestamp>`
@@ -61,7 +56,8 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
 - `tests/`: test_sim, test_correlator, test_geo_serve, test_evaluation, geometry.py (fixed 320 m rectangle); `README.md`
 - Outside simulation/ (asked for): `frontend/src/components/FenceLine.jsx`; `ml\live_mic_bridge.py` (+ telemetry,
   device mic model, vibration detector, piezo classifier, `piezo_health`; see ml/README). ml/ Phase 5 files are
-  user-supplied (models, `real/` R1,R4 spot A / R5,R6 spot B, real_eval, improve, train_*); `test_bridge_piezo.py` mine
+  user-supplied (models, `real/` R1,R4 spot A / R5,R6 spot B, real_eval, improve, train_*); `test_bridge_piezo.py` mine;
+  5d mine: `ml/embeddings.py` (YAMNet wrapper, `--bench`), `ml/embed_eval.py` (extract|eval) -> `outputs/real/embeddings.md/.json`
 
 ## Results
 Phase 4 (`results/key_results.md`, seeds 101-150, mean ± 95% CI; corr. = alerts+tel.; DJ Hostel [rectangle]):
@@ -91,8 +87,7 @@ Phase 4 (2026-12-08):
   mean ± 95% t-CI. Rectangle: scenarios/gate/cameras mapped by relative arc length.
 - E2N weather (`signal.environment.nonuniform`, off by default, CAL): front 5 m/s, shelter 3 dB, rain patches 80 m;
   same total energy, own RNG. Experiments override only `signal`; config_sha `<frozen>+<overrides hash>`.
-- Provenance `-dirty` = code/yaml changes in sim/, correlator/, scenarios/, evaluation/. node_01 not simulated in the
-  evaluation. E5 failures: random nodes at 5-40 s, own RNG. Run logs gitignored; summary/results.csv/figures committed.
+- Provenance `-dirty` = code/yaml changes in sim/, correlator/, scenarios/, evaluation/. Run logs gitignored.
 
 ## Phase 4b: correlator config v2 (weather rejection robust to non-uniform weather)
 Record: `evaluation/tuning_v2.md`, `diag_v2_cutter.md`. v2 = v1 + (A) `weather.baseline_window_s: 60` (local-peak test
@@ -112,6 +107,16 @@ A's median absorbs a stationary intruder (9.9 -> 0.1 dB after 60 s). v2 for ~26 
 - Threat score (2026-12-11): bridge `threat` = 1 - P(normal_noise) (smoothed) in telemetry + alert, gate unchanged;
   `ml/threat_eval.py` LORO AUC 0.86 (ml/README). Dashboard "Threat detected" + "likely <class> (conf)".
 
+## Phase 5d (2026-12-11): YAMNet embeddings vs MFCC for the mic model: KEEP MFCC
+- TF 2.22 + tensorflow-hub in the venv (optional deps, ml/requirements.txt comments). 4k->16k, [mean,std] of frame
+  embeddings (2048-d). Same audio for both features (identical ESC mixes per split, seed 1000+i). Caches
+  `ml/data/emb_cache/`, `ml/models/tfhub_cache/` gitignored. Commands: `python embed_eval.py extract mfcc|embed`, `eval`.
+- Rule (declared, user confirmed): embed+LR+"clean+mixed x3" vs MFCC+HGB same recipe; LORO smooth3 win acc +0.05 AND
+  A->B not worse. Got LORO 0.527 vs 0.526 (+0.001), A->B 0.455 vs 0.429 -> keep MFCC; bridge/ESP32/sim matrix unchanged.
+- Post-hoc only: cross-spot embeddings better (B->A 0.55 vs 0.40; all embed configs >= 0.45 both directions vs MFCC
+  0.43/0.40); threat AUC not better (A->B 0.78 vs 0.84). 2 spots, 1 day: needs a new spot/day + declared rule.
+- MFCC baseline 0.53 here vs card 0.49 (other random mixes): ~0.04 run-to-run spread from mixing alone.
+
 ## Phase 5c (2026-12-10): node classifier with the MEASURED confusion matrix
 - `--classifier measured` (run_all) replaces only `classifier.confusion` by `evaluation/measured_confusion.yaml`
   (config_sha `<frozen>+cm<hash>`; refused with E4). Matrix: ml/improve.py "+ESC clean+mixed, real x3", LORO, smooth3,
@@ -122,28 +127,14 @@ A's median absorbs a stationary intruder (9.9 -> 0.1 dB after 60 s). v2 for ~26 
   at a node lost 0.14 [0.54] -> Phase 4c.
 
 ## Phase 4c: correlator config v3 for the MEASURED classifier (2026-12-11): done, v3 = live config
-Record: `evaluation/tuning_v3.md` (all tables). Harness `evaluation/tune_v3.py` (seeds 1-20, both classifiers, storm
-uniform/T1/T2, E1, guard, both cutter stress x 3 weathers; cached sims + stored replays; v2's numbers reproduced).
-- Diagnosis (measured): B (share 0.7) causes the E1 loss (vehicle_at_gate 1.00 -> 0.23: a vehicle's class share ~0.40
-  equals weather's) and the cutter-at-node loss; A alone only costs the midway cutter (rect lost 0.38 -> 0.65).
-- Declared before scoring: B' (`consistency_margin` + `weather_class_share`), lower share, A' (`baseline_percentile`,
-  `baseline_freeze_s`), C added after diagnosis (`source_window_s`/`source_min_share`). Objective storm FA/h
-  (measured); constraints vs v1 per site (E1 det -0.02, WATCH -0.01, walker +1.5 s, cutter lost +0.05, vehicle FI,
-  guard -0.05) and vs v2 for the assumed classifier (0.02).
-- Outcome: no B variant is feasible (best s40: 6.7 FA/h but midway cutter lost 0.85 on rect; with freeze 0.53); C had
-  no effect on the vehicle (only 5 s / 0.25 tried, then dropped). Only feasible: **v3 = v1 + baseline_window_s 60 +
-  baseline_freeze_s 300** (frozen_config_v3.yaml, sha ef4642f460fe): measured 15.32 -> 11.58 FA/h, all constraints met
-  (midway lost 0.33); assumed: all constraints vs v2 met, FA/h 1.57 (v2 0.43, v1 2.92).
-- Code: v3 switches off when absent (v1/v2 replay bit-identical); rolling median now `statistics.median` (same values,
-  ~2.5x faster replay; checked identical against stored v2 replays). `--config v3`, `--seeds v3eval` (201-250).
-- Final eval (seeds 201-250, once, `evaluation/v3_compare.md`), DJ [rect], measured: E1 confirmed det v1 1.00 [0.87],
-  v2 0.86 [0.74], v3 1.00 [0.87]; storm FA/h alerts+tel. 22.0 [24.9] / 5.0 [5.0] / 15.6 [16.7]; cutter at a node lost
-  after 60 s 0.00 [0.00] / 0.26 [0.62] / 0.00 [0.00]; midway lost 0.00 [0.36] / 0.20 [1.00] / 0.00 [0.28]. Assumed:
-  detection equal for all three; storm 4.1 [3.9] / 0.3 [0.4] / 2.2 [1.9]; midway confirmed 1.00 [1.00] / 1.00 [0.16]
-  / 1.00 [0.92]. Matches tuning (no change to v3 after it).
-- Decision (user, from that table): live `config.yaml` correlator = v3 (ef4642f460fe; test checks equality). v3 keeps
-  v1's detection with the measured classifier and cuts storm FA ~30%; cost: ~3x v2's storm FA/h (v2 loses detection
-  with the measured classifier). v1/v2 frozen files and results unchanged. Note added to `results*/key_results.md`.
+Full record: `evaluation/tuning_v3.md` (tuning, seeds 1-20, both classifiers) and `evaluation/v3_compare.md` (final).
+- Diagnosis: v2's B (share 0.7) costs E1 (vehicle_at_gate) and the cutter at a node with the measured classifier; no
+  B variant was feasible under the declared constraints. Only feasible: **v3 = v1 + baseline_window_s 60 +
+  baseline_freeze_s 300** (`frozen_config_v3.yaml`, sha ef4642f460fe). v3 switches off when absent (v1/v2 identical).
+- Final eval (seeds 201-250, once), DJ [rect], measured: E1 confirmed det v1/v2/v3 1.00 [0.87] / 0.86 [0.74] /
+  1.00 [0.87]; storm FA/h 22.0 [24.9] / 5.0 [5.0] / 15.6 [16.7]; cutter at a node lost 0.00 / 0.26 [0.62] / 0.00.
+  Assumed: storm 4.1 / 0.3 / 2.2, detection equal. Matches tuning.
+- Decision (user): live `config.yaml` correlator = v3 (test checks equality): keeps v1's detection, cuts storm FA ~30%.
 
 ## Known issues / TODO
 - Small site: vehicle_at_gate false confirmed incidents on the far side (1.22/run, E1); storm_with_intruder 0.08/run.
@@ -159,7 +150,8 @@ uniform/T1/T2, E1, guard, both cutter stress x 3 weathers; cached sims + stored 
 
 ## Notes for the next phase
 - Live config = v3. Storm FA with the measured classifier is still 15.6/h: the next gain is a better node model
-  (or piezo fusion), not correlator tuning. Seeds 1-250 are used; any v4 needs new seeds (e.g. 251-300).
+  (or piezo fusion), not correlator tuning. Embeddings (5d) did not help within a spot; their cross-spot gain
+  is the thing to test on a new recording spot/day. Seeds 1-250 are used; any v4 needs new seeds (e.g. 251-300).
 - Re-run `python -m evaluation.run_all --force` after calibrating CAL constants: copy the new config to
   `evaluation/frozen_config.yaml` first (any change there invalidates old runs). Tune only on `--seeds tuning`.
 - Demo fallback: pre-build replay pages with `python -m evaluation.replay_view <run> --no-open`.

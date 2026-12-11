@@ -17,3 +17,5 @@ amqtt.yaml
 ml/recordings/
 ml/data/*.npz
 ml/data/ESC-50/
+ml/data/emb_cache/
+ml/models/tfhub_cache/

@@ -8,3 +8,6 @@ micromlgen>=1.1
 paho-mqtt>=2.0
 sounddevice>=0.4   # only for predict_audio.py --mic
 pyserial>=3.5        # live_mic_bridge.py (ESP32 over USB)
+# Phase 5d (optional, only for embeddings.py / embed_eval.py / bridge --features embed):
+# tensorflow==2.22.0
+# tensorflow-hub>=0.16
