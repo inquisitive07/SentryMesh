@@ -54,10 +54,9 @@ the bridge's 3 s calibration was too quiet or too short for the room. That is a 
 something to tune during the test.
 
 ## Wi-Fi node (ESP32 on a power bank) - 10-minute bench test
-Setup (hotspot 2.4 GHz, laptop IP from `ipconfig`, `secrets.h`, firewall rule, Arduino board ESP32S3 Dev Module):
-`ml/README.md`, "Live over Wi-Fi". In the setup table above, step 4 becomes
-`cd ml && python live_mic_bridge.py --udp 5005` (everything else unchanged). ESP32 LED: blinking = connecting,
-solid = streaming.
+Full checklist: `HARDWARE_DAY.md` (repo root); details: `ml/README.md`, "Live over Wi-Fi". In the setup table above,
+step 4 becomes `cd ml && python live_mic_bridge.py --udp 5005` (or run `simulation\start_demo_live.bat`, which
+starts everything). ESP32 LED: blinking = connecting, solid = streaming.
 
 | # | what | pass if |
 |---|---|---|
@@ -69,5 +68,7 @@ solid = streaming.
 
 Report: the two floor values (test 1), the Ctrl+C link summary and the jitter range seen (test 2), the 5 alert
 delays (test 3), and anything from tests 4-5. If loss is above 1%: move the node closer / line of sight to the
-phone, keep the phone's other traffic low. **USB fallback** for the demo: flash `ml/firmware/sensor_stream/`, plug
+phone, keep the phone's other traffic low; if it stays above 1%, **plan B = TCP**: `LINK_MODE LINK_TCP` in
+`secrets.h`, re-flash, bridge `--tcp 5005` (`start_demo_live.bat --tcp`), and repeat tests 2-4 (loss should go to
+~0; check the alert delay in test 3 again, since TCP turns loss into delay). **USB fallback** for the demo: flash `ml/firmware/sensor_stream/`, plug
 in USB, `python live_mic_bridge.py --port COM12` (Serial Monitor closed).

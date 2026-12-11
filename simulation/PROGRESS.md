@@ -8,8 +8,9 @@
   device mic model + piezo integrated in the bridge; calibration of CAL constants not started) | Phase 5c (measured
   node classifier option): done 2026-12-10 | Phase 4c (correlator v3 for the measured classifier): done 2026-12-11
   (tuned on 1-20, final eval 201-250; v3 chosen as the live config from that table) | Phase 5d (YAMNet embeddings
-  for the mic model): done 2026-12-11, result KEEP MFCC (rule declared before the run) | Wi-Fi node (UDP stream,
-  laptop stays gateway): done 2026-12-11 in software (fake node + tests); hardware bench test pending
+  for the mic model): done 2026-12-11, result KEEP MFCC (rule declared before the run) | Wi-Fi node (UDP/TCP stream,
+  laptop stays gateway; + follow-ups: broadcast/discovery, TCP plan B, live demo .bat, HARDWARE_DAY.md): done
+  2026-12-11 in software (fake node + tests); firmware not compiled, hardware bench test pending
 
 ## How to run (current)
 From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simulation\requirements.txt` (once).
@@ -19,12 +20,15 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
   `evaluation/results*/`. Tuning/compare tools (`tune_v2`, `tune_v3`, `diag_v2_cutter`, `measured_confusion build`,
   `compare_classifier [--v3]`): usage in their docstrings and in `tuning_v2.md` / `tuning_v3.md`.
 - Bridge (ml/, cmd): `python live_mic_bridge.py --port COM12 [--legacy] [--no-piezo-model]`; no ESP32:
-  `python live_mic_bridge.py --wav real\R1\s1_A_dig_5m_01.wav --no-mqtt`; Wi-Fi: `python live_mic_bridge.py --udp 5005`,
-  fake node: `python fake_udp_node.py real\R1\s1_A_noise_0m_01.wav real\R1\s1_A_dig_5m_01.wav [--loss 0.02]
-  [--pause-at 26 --pause-for 7]`; tests: `python -m pytest -q test_bridge_piezo.py test_udp_source.py` (6 + 10)
+  `python live_mic_bridge.py --wav real\R1\s1_A_dig_5m_01.wav --no-mqtt`; Wi-Fi: `python live_mic_bridge.py --udp 5005`
+  (or `--tcp 5005`, `[--node-ip X]`), fake node: `python fake_udp_node.py real\R1\s1_A_noise_0m_01.wav
+  real\R1\s1_A_dig_5m_01.wav [--tcp] [--loss 0.02] [--pause-at 26 --pause-for 7] [--from-ip 127.0.0.2]`;
+  tests: `python -m pytest -q test_bridge_piezo.py test_udp_source.py test_tcp_source.py` (6 + 12 + 6)
 - Live test with the real node: `LIVE_TEST.md`; then `python -m correlator.live_summary runs\live_<timestamp>`
 - Offline backup view: `python -m evaluation.replay_view runs\<run>` -> `<run>\replay.html` (`#t=60&play`)
 - Sites: `python -m sim.sites --list`; `python -m sim.sites <lat> <lon>` -> which site the point is in
+- Live demo with node_01: `simulation\start_demo_live.bat [--fake] [--tcp] [--usb COMx]` (7 windows + fake node);
+  hardware checklist: `HARDWARE_DAY.md` (repo root)
 - Demo: `simulation\start_demo.bat` (6 windows) or by hand, see README "Demo run order":
   `amqtt -c simulation\amqtt.yaml` | backend | dashboard | `python -m sim.serve` | `python -m correlator.run` |
   `cd simulation\viewer && npm run dev` -> http://localhost:5174 (once: `npm install`, `.env.local` with the token)
@@ -37,7 +41,8 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
 ## Files (one line each)
 - `config.yaml`: all constants: geo (sites list, active_site dj_hostel), world (+ real_nodes node_01 @ s=26.3), mqtt, node, signal, telemetry, classifier, cctv, correlator (= frozen v3, tested)
 - `amqtt.yaml`: demo broker, TCP 1883 + websocket 9001 (un-ignored in `simulation/.gitignore`; root ignores amqtt.yaml)
-- `start_demo.bat`: opens broker, backend, dashboard, sim.serve, correlator, viewer in separate cmd windows
+- `start_demo.bat`: opens broker, backend, dashboard, sim.serve, correlator, viewer in separate cmd windows;
+  `start_demo_live.bat`: same + node_01 bridge (`--udp 5005` default, `--tcp`, `--usb COMx`), `--fake` adds fake_udp_node
 - `sim/`: geo (GeoFrame, sites, `site_at`), world (perimeter, gate, nodes, cameras), sites (CLI), events, signal
   (+ NonUniformWeather), node (Classifier, AlertGate, telemetry), publisher, engine (Simulation, `deep_merge`),
   run (batch CLI + RunLog), serve (live service: idle nodes, control/layout/state/truth topics)
@@ -62,18 +67,14 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
   user-supplied (models, `real/` R1,R4 spot A / R5,R6 spot B, real_eval, improve, train_*); `test_bridge_piezo.py` mine;
   5d mine: `ml/embeddings.py` (YAMNet wrapper, `--bench`), `ml/embed_eval.py` (extract|eval) -> `outputs/real/embeddings.md/.json`
 - Wi-Fi node (mine): `ml/firmware/sensor_stream_wifi/` (.ino + `secrets.example.h`; `secrets.h` gitignored), `ml/udp_link.py`
-  (packet, UdpSource, LinkStats), `ml/fake_udp_node.py`, `ml/test_udp_source.py`; `--udp` in `live_mic_bridge.py`;
-  docs: ml/README "Live over Wi-Fi", `LIVE_TEST.md` "Wi-Fi node" (10-min bench test, USB fallback)
+  (packet, UdpSource, TcpSource, LinkStats), `ml/fake_udp_node.py`, `ml/test_udp_source.py`, `ml/test_tcp_source.py`;
+  `--udp/--tcp/--node-ip` in `live_mic_bridge.py`; `ml/requirements-embeddings.txt` (TF moved out of requirements.txt);
+  docs: ml/README "Live over Wi-Fi", `LIVE_TEST.md` "Wi-Fi node" (bench test, TCP/USB fallback), `HARDWARE_DAY.md`
 
 ## Results
-Phase 4 (`results/key_results.md`, seeds 101-150, mean ± 95% CI; corr. = alerts+tel.; DJ Hostel [rectangle]):
-- E2 storm: raw 11.1 FA/h -> alerts-only 0.8 -> corr. 0.0 [0.0]; E6 x1.0: 53.7 -> 0.1/h.
-- E1: 24.1 raw alerts/run -> 1.6 incidents [17.2 -> 1.8]; loc error 5.3 vs 10.8 m; detection conf. 1.00 [0.92].
-- Costs: walk latency 7.6 vs 0.8 s; DJ vehicle_at_gate 1.22 false incidents/run; rect climb approach conf. 0.60;
-  E5 3 failed: corr. 0.78 vs raw 0.85 [0.55 vs 0.72]. E3R: rect detection 0.61 -> 0.97 from 6 to 16 nodes.
-- E2N storm FA/h: raw 23.9 [27.3], alerts-only 1.7, alerts+tel. 3.0 [4.0]. v2: 3.0 -> 0.1 [4.0 -> 0.4], E1/E5/E3R
-  unchanged; cost: midway cutter on the 40 m rectangle confirmed 0.86 -> 0.14 (E2) / 0.98 -> 0.28 (E2N).
-Phase 3 live check 2026-12-08: viewer OK on the real site; 30 fps not yet measured (`?debug=1`).
+Phase 4: `evaluation/results/key_results.md` (seeds 101-150, mean ± 95% CI). Headline: E2 storm FA/h raw 11.1 ->
+correlated 0.0; E1 24.1 raw alerts/run -> 1.6 incidents; loc error 5.3 vs 10.8 m; walk latency 7.6 vs 0.8 s (cost).
+E5/E3R/E2N + costs there too; v2/v3/measured: sections below. Phase 3 live: viewer OK; 30 fps not measured.
 
 ## Decisions (with reason)
 Phases 1-2 (unchanged): confusion 0.80 diagonal (never tuned up); telemetry uses no RNG; messages.csv = replay input;
@@ -108,16 +109,23 @@ Tuning storm FA/h 2.92 -> 0.43; the 60 s median absorbs a stationary intruder. v
 - Threat score (2026-12-11): bridge `threat` = 1 - P(normal_noise) (smoothed) in telemetry + alert, gate unchanged;
   `ml/threat_eval.py` LORO AUC 0.86 (ml/README). Dashboard "Threat detected" + "likely <class> (conf)".
 
-## Wi-Fi node (2026-12-11): ESP32 streams over UDP, laptop stays the gateway
-- Packet = USB format + uint32 seq (806 B, 50 ms); seq advances for unsent blocks too, so every loss is visible.
-  Firmware: 4 kHz hw timer -> top-priority sampler task on core 1 (Wi-Fi on core 0), 16-slot queue, setSleep(false),
-  reconnect restart after 15 s down. Written for esp32 core 3.x (2.x via #if); NOT compiled here (no arduino-cli).
+## Wi-Fi node (2026-12-11): ESP32 streams over UDP (or TCP), laptop stays the gateway
+- Packet = USB format + uint32 seq (806 B); seq advances for unsent blocks too. Firmware: 4 kHz hw timer -> sampler
+  task on core 1 (Wi-Fi core 0), 16-slot queue; esp32 core 3.x (2.x via #if); NOT compiled here (no arduino-cli).
 - Gap rule: a seq gap empties the window buffers + smoother + alert run (no window spans missing samples; nothing
   is filled in). Late/dup dropped; seq back > 100, or any seq back after offline = restart (gap, not loss).
   Silence 5 s -> status offline + heartbeats paused (a heartbeat would mark it online in the backend); resume -> online.
 - Checked: loss-free UDP = line-for-line the `--wav` output of the same file; E2E fake node -> bridge -> amqtt with
   2% loss + 7 s pause: offline 5.3 s after silence, online on resume, digging alerts delivered. 2% loss drops ~40%
   of windows (a lost packet kills the 2 windows containing it) -> bench target < 1% loss.
+- Link modes (`secrets.h LINK_MODE`): UDP broadcast default (subnet bcast from localIP/subnetMask), switches to
+  unicast after the bridge's `SMGW` reply (Wi-Fi broadcast has no MAC ack/retry and DTIM buffering; back to bcast
+  after 10 s without reply); UDP fixed IP; TCP (LAPTOP_IP or `SMHI` broadcast discovery). Bridge `--tcp`: TcpSource,
+  same rules; a new connection = new stream (any seq back = restart). TCP is plan B only if bench loss > 1%.
+- Source lock STRICT (first node or `--node-ip`), also while offline: E2E showed a second sender taking over during a
+  7 s pause (its cutting audio became a node_01 alert) when re-locking after offline was allowed.
+- E2E checked (fake node, amqtt): TCP with 2% node-side drops + pause (same offline/online/alerts as UDP); UDP with a
+  2nd sender from 127.0.0.2 (ignored all run). `start_demo_live.bat` argument parsing checked; full launch not run here.
 
 ## Phase 5d (2026-12-11): YAMNet embeddings vs MFCC: KEEP MFCC (record: ml/README, `outputs/real/embeddings.md`)
 - Declared rule: embed+LR beats MFCC+HGB by >= +0.05 LORO smooth3 win acc AND A->B not worse. Got +0.001 (0.527 vs
@@ -146,7 +154,8 @@ Full record: `evaluation/tuning_v3.md` (tuning, seeds 1-20, both classifiers) an
   is uncalibrated. Bridge: quiet windows can sit 4-6 dB over the calibration floor (quiet = below 2x RMS), above the
   correlator's 4.5 dB level margin: check with live_summary in the live test (Phase 5 calibration).
 - Wi-Fi node: firmware untested on hardware; LIVE_TEST.md "Wi-Fi node" bench test (floor vs USB, loss < 1%, alert
-  <= ~2 s, power/hotspot off) not yet run. `LAPTOP_IP` is fixed in `secrets.h` (re-flash if the hotspot changes it).
+  <= ~2 s, power/hotspot off) not yet run (HARDWARE_DAY.md). Firmware broadcast->unicast/TCP discovery untested on
+  hardware (lwIP default IP_SOF_BROADCAST=0, so broadcast needs no SO_BROADCAST). ESP32 new address -> restart bridge.
 - Sites `industry` and `rvce_campus`: names and corners to be added; their gate sides too.
 - Walker latency: first node's incident is only WATCH until the 2nd node hears it.
 - Two intruders close together merge into one incident. Live correlator uses receive time (sim must run at speed 1).

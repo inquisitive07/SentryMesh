@@ -124,3 +124,48 @@ def test_small_seq_back_after_offline_is_a_restart(link):
     threading.Timer(0.5, send, args=(0,)).start()
     assert got_seq(src) == 0 and src.take_gap()
     assert src.stats.summary()["restarts"] == 1
+
+
+def sender(ip):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((ip, 0))
+    s.settimeout(1.0)
+    return s
+
+
+def test_source_lock_first_node_and_reply(link):
+    src, send, tx = link
+    other = sender("127.0.0.2")
+    try:
+        send(0)
+        assert got_seq(src) == 0 and src.peer == "127.0.0.1"
+        assert tx.recvfrom(64)[0] == b"SMGW"           # bridge answers its node (discovery -> unicast)
+        other.sendto(pack_packet(500, *block(500)), ("127.0.0.1", src.port))
+        send(1)
+        assert got_seq(src) == 1 and src.stats.foreign == 1 and not src.take_gap()
+    finally:
+        other.close()
+
+
+def test_node_ip_only_that_node():
+    src = UdpSource(0, host="0.0.0.0", node_ip="127.0.0.2", offline_after=5, poll=0.05)
+    a, b = sender("127.0.0.1"), sender("127.0.0.2")
+    try:
+        a.sendto(pack_packet(9, *block(9)), ("127.0.0.1", src.port))
+        b.sendto(pack_packet(3, *block(3)), ("127.0.0.1", src.port))
+        assert got_seq(src) == 3 and src.peer == "127.0.0.2" and src.stats.foreign == 1
+    finally:
+        a.close(); b.close(); src.close()
+
+
+def test_other_node_ignored_even_while_offline(link):
+    src, send, _ = link
+    other = sender("127.0.0.2")                    # another node must not take over during a pause
+    try:
+        send(0)
+        assert got_seq(src) == 0
+        threading.Timer(0.5, lambda: other.sendto(pack_packet(1, *block(1)), ("127.0.0.1", src.port))).start()
+        threading.Timer(0.8, send, args=(2,)).start()
+        assert got_seq(src) == 2 and src.peer == "127.0.0.1" and src.stats.foreign == 1 and src.take_gap()
+    finally:
+        other.close()

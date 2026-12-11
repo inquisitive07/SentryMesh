@@ -38,6 +38,10 @@ at 4 kHz over USB. This script:
      in. Packet loss % and jitter (last 10 s) are shown on each console line and sent in telemetry as
      "link_loss_pct", "link_jitter_ms". No packets for 5 s -> status "offline" (heartbeats paused); packets again
      -> "online". Heartbeat "ip" = the ESP32's address. Everything after the source is unchanged.
+     The bridge answers its node with b"SMGW" so a broadcasting node switches to unicast (udp_link docstring).
+     Only one node is used: the first sender (or --node-ip); other senders are ignored and reported.
+ 13. --tcp PORT: same packets over a TCP connection from the ESP32 (plan B if UDP loses > 1% on the bench test);
+     same gap/offline handling (udp_link.TcpSource).
 
 Run (broker + backend + dashboard running, Serial Monitor CLOSED):
     python live_mic_bridge.py --port COM12
@@ -48,6 +52,7 @@ Run (broker + backend + dashboard running, Serial Monitor CLOSED):
     python live_mic_bridge.py --wav real/R1/s1_A_cut_5m_01.wav --no-mqtt   # device recording (mic + piezo)
     python live_mic_bridge.py --port COM12 --legacy            # old ESC-50 ensemble instead of the device model
     python live_mic_bridge.py --udp 5005                       # ESP32 over Wi-Fi (or fake_udp_node.py)
+    python live_mic_bridge.py --tcp 5005                       # ESP32 over Wi-Fi, TCP (plan B for packet loss)
 """
 import argparse
 import json
@@ -65,7 +70,7 @@ import numpy as np
 from config import FS, HOP, ROOT, WIN
 from features import acoustic_features, vibration_features
 from predict_audio import LABELS, load_models
-from udp_link import UdpSource
+from udp_link import TcpSource, UdpSource
 from vibration_detector import VibrationDetector
 
 HEADER = b"\xa5\x5a"
@@ -207,7 +212,7 @@ class Publisher:
         import paho.mqtt.client as mqtt
         self.node, self.started = node, time.time()
         self.piezo_health = None
-        self.ip = ip                  # --udp: "udp:<port>" until the ESP32's address is known
+        self.ip = ip                  # --udp/--tcp: "udp:<port>"/"tcp:<port>" until the ESP32's address is known
         self.link_online = True
         self.alert_topic = f"sentrymesh/{node}/alert"
         self.tel_topic = f"sentrymesh/{node}/telemetry"
@@ -240,7 +245,7 @@ class Publisher:
             self.send_heartbeat()
 
     def set_link_online(self, online):
-        """UDP link watchdog: retained status offline/online; heartbeats only while online."""
+        """Wi-Fi link watchdog: retained status offline/online; heartbeats only while online."""
         self.link_online = online
         self.c.publish(self.status_topic, "online" if online else "offline", qos=1, retain=True)
         if online:
@@ -264,7 +269,9 @@ def main():
     p.add_argument("--port", help="ESP32 serial port, e.g. COM12")
     p.add_argument("--wav", help="replay an audio file instead of the ESP32 (testing)")
     p.add_argument("--udp", type=int, metavar="PORT", help="ESP32 over Wi-Fi: listen for UDP packets on PORT")
-    p.add_argument("--offline-after", type=float, default=5.0, help="--udp: status offline after this many s without packets")
+    p.add_argument("--tcp", type=int, metavar="PORT", help="ESP32 over Wi-Fi via TCP: listen for the node on PORT")
+    p.add_argument("--node-ip", help="--udp/--tcp: accept only this node address (default: the first node seen)")
+    p.add_argument("--offline-after", type=float, default=5.0, help="--udp/--tcp: status offline after this many s without packets")
     p.add_argument("--node", default="node_01")
     p.add_argument("--host", default="localhost")
     p.add_argument("--mqtt-port", type=int, default=1883)
@@ -280,8 +287,8 @@ def main():
     p.add_argument("--legacy", action="store_true", help="old ESC-50 mic models instead of the device-adapted one")
     p.add_argument("--no-piezo-model", action="store_true", help="vibration detector only, no piezo classifier")
     a = p.parse_args()
-    if sum(x is not None for x in (a.port, a.wav, a.udp)) != 1:
-        p.error("give one of --port COM12 (ESP32 over USB), --udp 5005 (ESP32 over Wi-Fi) or --wav file (test)")
+    if sum(x is not None for x in (a.port, a.wav, a.udp, a.tcp)) != 1:
+        p.error("give one of --port COM12 (ESP32 over USB), --udp 5005 / --tcp 5005 (ESP32 over Wi-Fi) or --wav file")
 
     bundle = load_models(SimpleNamespace(small=a.small, robust=a.robust, legacy=a.legacy))
     classes = bundle["classes"]
@@ -291,14 +298,17 @@ def main():
     piezo_an = PiezoAnalyzer(None if a.no_piezo_model else ROOT / "models" / "piezo_sim.joblib")
     print("Piezo: rule-based vibration detector" + (" + simulation-trained piezo classifier (not field-validated)"
                                                     if piezo_an.model is not None else " only (no piezo model)"))
-    if a.udp is not None:
-        src = UdpSource(a.udp, offline_after=a.offline_after)
-        print(f"Listening for the ESP32 on UDP port {src.port} (status offline after {a.offline_after:g} s without packets)")
+    if a.udp is not None or a.tcp is not None:
+        kind = "UDP" if a.udp is not None else "TCP"
+        src = (UdpSource if kind == "UDP" else TcpSource)(a.udp if kind == "UDP" else a.tcp, offline_after=a.offline_after,
+                                                           node_ip=a.node_ip)
+        print(f"Listening for the ESP32 on {kind} port {src.port}" + (f" (node {a.node_ip} only)" if a.node_ip else "")
+              + f"; status offline after {a.offline_after:g} s without packets")
     else:
         src = SerialSource(a.port) if a.port else WavSource(a.wav)
-    udp = src if a.udp is not None else None
+    udp = src if (a.udp is not None or a.tcp is not None) else None   # the Wi-Fi link (UDP or TCP)
     pub = None if a.no_mqtt else Publisher(a.host, a.mqtt_port, a.node,
-                                           ip=f"udp:{src.port}" if udp else "usb-serial")
+                                           ip=f"{kind.lower()}:{src.port}" if udp else "usb-serial")
     if udp:
         def link_change(online):
             now_s = datetime.now().strftime("%H:%M:%S")
@@ -413,7 +423,7 @@ def main():
             st = udp.stats.summary()
             print(f"Link summary: received {st['received']}, lost {st['lost']} ({st['loss_pct_total']:.2f}%), late/dup "
                   f"{st['late']}, bad {st['bad']}, gaps {st['gaps']}, node restarts {st['restarts']}; last 10 s: "
-                  f"jitter {st['jitter_ms']} ms, max interval {st['max_interval_ms']} ms")
+                  f"jitter {st['jitter_ms']} ms, ignored from other nodes {st['foreign']}, max interval {st['max_interval_ms']} ms")
             udp.close()
         if rec:
             rec.close(); print(f"Saved recording to {a.record}.wav")

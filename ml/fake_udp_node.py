@@ -1,4 +1,4 @@
-"""Fake Wi-Fi node: replays a device recording (2-channel 4 kHz, from record_session.py, e.g. real/R1/...) as the
+"""Fake Wi-Fi node (UDP or TCP): replays a device recording (2-channel 4 kHz, from record_session.py, e.g. real/R1/...) as the
 UDP packets of firmware/sensor_stream_wifi, so live_mic_bridge.py --udp can be tested without the ESP32.
 
 Same format (0xA5 0x5A, uint32 seq, 200 mic/piezo uint16 pairs), real-time pacing (50 ms per packet on an absolute
@@ -10,6 +10,11 @@ the ESP32), bursts of loss, send-time jitter, and a pause (stop sending for N s,
     python fake_udp_node.py real\\R1\\s1_A_dig_5m_01.wav --loss 0.02 --loop  # 2% random loss, repeat the file
     python fake_udp_node.py FILE --pause-at 10 --pause-for 7                 # bridge should go offline, then online
     python fake_udp_node.py FILE --burst-every 5 --burst-len 4               # 4 packets lost every 5 s
+    python fake_udp_node.py FILE --tcp                                       # TCP client (bridge --tcp 5005)
+    python fake_udp_node.py FILE --from-ip 127.0.0.2                         # a second "node" (source-lock test)
+UDP: the bridge's b"SMGW" reply is reported once ("bridge answered"). TCP: reconnects every 1 s if the bridge is
+not there; packets while disconnected are not sent (seq still advances, like the ESP32). --broadcast sets
+SO_BROADCAST so --host can be a subnet broadcast address (e.g. 192.168.43.255).
 """
 import argparse
 import socket
@@ -18,7 +23,7 @@ import time
 import numpy as np
 
 from config import FS
-from udp_link import BLOCK, BLOCK_S, pack_packet
+from udp_link import BLOCK, BLOCK_S, GW_REPLY, pack_packet
 
 
 def load_device_wav(path):
@@ -28,6 +33,60 @@ def load_device_wav(path):
         raise SystemExit(f"{path}: need a 2-channel {FS} Hz 16-bit device recording (mic, piezo raw counts)")
     a, _ = sf.read(path, dtype="int16", always_2d=True)
     return np.clip(a[:, 0], 0, 4095), np.clip(a[:, 1], 0, 4095)
+
+
+class Link:
+    def __init__(self, a):
+        self.a, self.sock, self.next_try, self.answered = a, None, 0.0, False
+        if not a.tcp:
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            if a.broadcast:
+                self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            if a.from_ip:
+                self.sock.bind((a.from_ip, 0))
+            self.sock.setblocking(False)
+
+    def _connect(self):
+        if time.perf_counter() < self.next_try:
+            return False
+        self.next_try = time.perf_counter() + 1.0
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(0.2)
+        try:
+            if self.a.from_ip:
+                s.bind((self.a.from_ip, 0))
+            s.connect((self.a.host, self.a.port))
+        except OSError:
+            s.close()
+            return False
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        s.settimeout(1.0)
+        self.sock = s
+        print(f"TCP connected to {self.a.host}:{self.a.port}")
+        return True
+
+    def send(self, pkt):
+        """True if sent."""
+        if not self.a.tcp:
+            self.sock.sendto(pkt, (self.a.host, self.a.port))
+            try:
+                buf, addr = self.sock.recvfrom(64)
+                if buf == GW_REPLY and not self.answered:
+                    self.answered = True
+                    print(f"bridge answered from {addr[0]}:{addr[1]}")
+            except (BlockingIOError, ConnectionResetError):
+                pass
+            return True
+        if self.sock is None and not self._connect():
+            return False
+        try:
+            self.sock.sendall(pkt)
+            return True
+        except OSError:
+            print("TCP connection lost, reconnecting")
+            self.sock.close()
+            self.sock = None
+            return False
 
 
 def main():
@@ -44,14 +103,17 @@ def main():
     p.add_argument("--loop", action="store_true", help="repeat the file")
     p.add_argument("--duration", type=float, help="stop after this many s")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--tcp", action="store_true", help="send over TCP (bridge --tcp) instead of UDP")
+    p.add_argument("--from-ip", help="source address to send from (e.g. 127.0.0.2 to act as another node)")
+    p.add_argument("--broadcast", action="store_true", help="allow a broadcast --host (UDP)")
     a = p.parse_args()
 
     parts = [load_device_wav(w) for w in a.wav]
     mic, piezo = np.concatenate([m for m, _ in parts]), np.concatenate([q for _, q in parts])
     n_blocks = len(mic) // BLOCK
     rng = np.random.default_rng(a.seed)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    print(f"Sending {', '.join(a.wav)} ({n_blocks * BLOCK_S:.1f} s) to {a.host}:{a.port}; loss {a.loss:.1%}"
+    link = Link(a)
+    print(f"Sending {', '.join(a.wav)} over {'TCP' if a.tcp else 'UDP'} ({n_blocks * BLOCK_S:.1f} s) to {a.host}:{a.port}; loss {a.loss:.1%}"
           + (f", burst {a.burst_len} every {a.burst_every:g} s" if a.burst_every else "")
           + (f", pause {a.pause_for:g} s at {a.pause_at:g} s" if a.pause_at is not None else ""))
     t0 = time.perf_counter()
@@ -80,8 +142,10 @@ def main():
                 if a.jitter_ms:
                     time.sleep(rng.uniform(0, a.jitter_ms) / 1000.0)
                 s = slice(k * BLOCK, (k + 1) * BLOCK)
-                sock.sendto(pack_packet(seq, mic[s], piezo[s]), (a.host, a.port))
-                sent += 1
+                if link.send(pack_packet(seq, mic[s], piezo[s])):
+                    sent += 1
+                else:
+                    dropped += 1
             seq += 1
             if seq % 200 == 0:
                 print(f"t={t + BLOCK_S:6.1f} s  sent {sent}  not sent {dropped} ({100 * dropped / seq:.1f}%)")

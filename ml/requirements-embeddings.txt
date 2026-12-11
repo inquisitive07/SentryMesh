@@ -1,0 +1,4 @@
+# Optional: only for embeddings.py / embed_eval.py (Phase 5d, YAMNet; tested, not deployed). Not needed for the bridge.
+# Install after requirements.txt:  pip install -r requirements-embeddings.txt
+tensorflow==2.22.0
+tensorflow-hub>=0.16

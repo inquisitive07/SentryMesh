@@ -76,59 +76,78 @@ What the bridge sends (Phase 5): the alert keeps the backend's format and adds `
 The **mic model alone** decides the alert class and confidence; the piezo outputs are reported next to it.
 Console: `HH:MM:SS  loud 3.5x  sound  THREAT  97%  mic Digging 98%  vib vibration Digging 40%`.
 
-## Live over Wi-Fi: ESP32 on a power bank (UDP)
+## Live over Wi-Fi: ESP32 on a power bank (UDP, or TCP as plan B)
 
 For the demo the ESP32 runs on a power bank and streams the same 4 kHz mic + piezo samples over Wi-Fi; the laptop
-stays the gateway (`live_mic_bridge.py --udp`, then the same models, smoothing, piezo, threat score and MQTT).
-The USB firmware and `--port COMx` stay the fallback.
+stays the gateway (`live_mic_bridge.py --udp 5005` or `--tcp 5005`, then the same models, smoothing, piezo, threat
+score and MQTT). The USB firmware and `--port COMx` stay the fallback. Step-by-step for the day with the hardware:
+`HARDWARE_DAY.md` (repo root).
 
 - **Firmware** `firmware/sensor_stream_wifi/sensor_stream_wifi.ino`: Wi-Fi station (2.4 GHz), `WiFi.setSleep(false)`,
   a 4 kHz hardware timer wakes a top-priority sampling task on core 1 (Wi-Fi is on core 0), packets are sent from a
   16-slot queue (0.8 s), so Wi-Fi stalls do not move the sample timing. Packet = `0xA5 0x5A` + uint32 sequence
   number + 200 mic/piezo uint16 pairs (806 bytes, 50 ms). A block that cannot be sent still uses up its sequence
   number, so every loss shows on the laptop. Auto-reconnect (full restart of the connection after 15 s down).
-  LED: blinking = connecting / not sending, solid = streaming. Serial log (115200) every 10 s: RSSI, sent, failures.
-- **Bridge** `--udp PORT` (`udp_link.UdpSource`): a sequence gap drops every window that would span it (buffers,
-  smoothing and the 2-window alert run restart; samples are never filled in). Late/duplicate packets are dropped; a
-  big jump back = ESP32 restart. Each console line ends with `link loss x% jit y ms` (last 10 s; jitter = standard
-  deviation of the time between consecutive packets, nominal 50 ms); telemetry adds `link_loss_pct`,
-  `link_jitter_ms`. No packets for 5 s (`--offline-after`) -> status `offline` and heartbeats paused; packets again ->
-  `online`. Heartbeat `ip` = the ESP32's address. Ctrl+C prints a link summary (received, lost %, gaps, restarts).
+  LED: blinking = connecting / not sending, solid = streaming. Serial log (115200) every 10 s: RSSI, target, sent,
+  failures.
+- **Link modes** (`LINK_MODE` in `secrets.h`):
+
+  | mode | laptop IP in secrets.h | how |
+  |---|---|---|
+  | `LINK_UDP_BROADCAST` (default) | not needed | UDP to the subnet broadcast address (from `localIP`/`subnetMask`); the bridge answers its node with the 4-byte datagram `SMGW`, then the node sends **unicast** to that address (Wi-Fi unicast is acknowledged and retried, broadcast is not). No reply for 10 s -> broadcast again. `BROADCAST_ONLY 1` keeps pure broadcast. |
+  | `LINK_UDP_UNICAST` | `LAPTOP_IP` | UDP to the fixed address. |
+  | `LINK_TCP` | optional | TCP client to `LAPTOP_IP`, or (if `""`) broadcasts `SMHI` once a second until a bridge answers `SMGW`, then connects. Reconnects every 2 s. |
+
+- **Bridge** `--udp PORT` / `--tcp PORT` (`udp_link.UdpSource` / `TcpSource`): a sequence gap drops every window
+  that would span it (buffers, smoothing and the 2-window alert run restart; samples are never filled in).
+  Late/duplicate packets are dropped; a jump back (big, or any after an offline period / on a new TCP connection) =
+  ESP32 restart. Each console line ends with `link loss x% jit y ms` (last 10 s; jitter = standard deviation of the
+  time between consecutive packets, nominal 50 ms); telemetry adds `link_loss_pct`, `link_jitter_ms`. No packets for
+  5 s (`--offline-after`) -> status `offline` and heartbeats paused; packets again -> `online`. Heartbeat `ip` = the
+  ESP32's address. Ctrl+C prints a link summary (received, lost %, gaps, restarts, ignored).
+- **One node only:** the first sender is locked in for the run; other addresses are ignored and named once on the
+  console (also while the node is offline: in a test a second sender otherwise took over during a pause). If the
+  ESP32 gets a new address, restart the bridge or use `--node-ip <address>`.
 - **Cost of loss:** one lost packet removes the 2 one-second windows that contain it. Measured with the fake node at
   2% random loss: ~40% of windows dropped (alerts still came through). Hence the bench-test target of < 1% loss.
+- **When to use TCP:** only if the bench test shows > 1% packet loss with UDP (after moving the node closer). TCP
+  retransmits lost Wi-Fi frames, so loss becomes delay instead of gaps; but a long stall still overflows the node's
+  0.8 s queue (seq gap, same handling) and adds latency. UDP stays the default because it never adds delay.
 
 ### Setup
 
 1. **Network:** phone hotspot on **2.4 GHz** (Android: Hotspot > AP band 2.4 GHz; iPhone: Maximise Compatibility ON).
    College Wi-Fi with a login page does not work (the ESP32 cannot log in). Connect the laptop to the same hotspot.
-2. **Laptop IP:** `ipconfig` in cmd, "Wireless LAN adapter Wi-Fi" > IPv4 Address (e.g. 192.168.43.100). Phones
-   usually give the laptop the same address again; if it changes, edit `secrets.h` and re-flash.
-3. **Secrets:** copy `firmware\sensor_stream_wifi\secrets.example.h` to `secrets.h` (same folder, gitignored) and set
-   `WIFI_SSID`, `WIFI_PASSWORD`, `LAPTOP_IP`, `UDP_PORT` (5005).
-4. **Firewall** (cmd **as Administrator**, once; the hotspot is usually a "Public" network, hence `profile=any`):
+2. **Secrets:** copy `firmware\sensor_stream_wifi\secrets.example.h` to `secrets.h` (same folder, gitignored) and set
+   `WIFI_SSID`, `WIFI_PASSWORD`, `LINK_PORT` (5005). Keep `LINK_MODE LINK_UDP_BROADCAST`: no laptop IP needed.
+   For `LINK_UDP_UNICAST` / a fixed TCP server: `ipconfig` in cmd, "Wireless LAN adapter Wi-Fi" > IPv4 Address.
+3. **Firewall** (cmd **as Administrator**, once; the hotspot is usually a "Public" network, hence `profile=any`):
    ```bat
    python -c "import sys; print(sys._base_executable)"
    netsh advfirewall firewall add rule name="SentryMesh UDP 5005" dir=in action=allow protocol=UDP localport=5005 profile=any program="C:\Python312\python.exe"
+   netsh advfirewall firewall add rule name="SentryMesh TCP 5005" dir=in action=allow protocol=TCP localport=5005 profile=any program="C:\Python312\python.exe"
    ```
    (use the path the first line prints: a venv's python.exe starts that base interpreter). If Windows shows an
    "Allow access" pop-up the first time, tick both private and public networks.
-5. **Arduino IDE:** Board **ESP32S3 Dev Module** (esp32 core 3.x), open `sensor_stream_wifi.ino`, Upload. Open the
-   Serial Monitor at 115200 to see `Wi-Fi up, IP ... -> laptop:5005` (allowed here: the data does not use USB).
-   Then unplug from the laptop and power it from the power bank.
-6. **Run:** broker, backend, dashboard as usual, then `python live_mic_bridge.py --udp 5005` (stay quiet 3 s for
-   the calibration, as with USB).
+4. **Arduino IDE:** Board **ESP32S3 Dev Module** (esp32 core 3.x), USB CDC On Boot **Enabled**, open
+   `sensor_stream_wifi.ino`, Upload. Serial Monitor at 115200: `Wi-Fi up, IP ..., mode UDP broadcast ...`, then
+   `Bridge found at <laptop>: sending unicast` once the bridge runs. Then power it from the power bank.
+5. **Run:** broker, backend, dashboard as usual, then `python live_mic_bridge.py --udp 5005` (stay quiet 3 s for
+   the calibration, as with USB). Whole demo in one go: `simulation\start_demo_live.bat` (see `HARDWARE_DAY.md`).
 
 Test without hardware (two cmd windows in `ml\`):
 ```bat
 python live_mic_bridge.py --udp 5005 --no-mqtt
 python fake_udp_node.py real\R1\s1_A_noise_0m_01.wav real\R1\s1_A_dig_5m_01.wav --loss 0.02 --pause-at 26 --pause-for 7
 ```
-`fake_udp_node.py` replays device recordings as the same packets in real time; `--loss`, `--burst-every/--burst-len`,
-`--jitter-ms`, `--pause-at/--pause-for` (offline after 5 s, online again), `--loop`, `--duration`. Note: the fake
+`fake_udp_node.py` replays device recordings as the same packets in real time; `--tcp` (client for `--tcp`),
+`--loss`, `--burst-every/--burst-len`, `--jitter-ms`, `--pause-at/--pause-for` (offline after 5 s, online again),
+`--from-ip 127.0.0.2` (a second node, for the source lock), `--broadcast`, `--loop`, `--duration`. Note: the fake
 node's own timing on Windows gives ~6 ms "jitter" on localhost. With no loss, `--udp` gives line-for-line the same
-output as `--wav` on the same file. Unit tests: `python -m pytest -q test_udp_source.py`.
+output as `--wav` on the same file. Unit tests: `python -m pytest -q test_udp_source.py test_tcp_source.py`.
+Rehearse the whole demo without the ESP32: `simulation\start_demo_live.bat --fake` (or `--tcp --fake`).
 
-**10-minute bench test and USB fallback:** see `simulation/LIVE_TEST.md`, section "Wi-Fi node". Fallback: flash
+**10-minute bench test:** `simulation/LIVE_TEST.md`, section "Wi-Fi node". **USB fallback:** flash
 `firmware/sensor_stream/sensor_stream.ino`, plug in USB, `python live_mic_bridge.py --port COM12`.
 
 ## Mic model: device-adapted (Phase 5)
@@ -200,7 +219,7 @@ directions, where the best MFCC config scores 0.43 / 0.40. Within a spot (LORO) 
 is not better (A->B AUC 0.78 vs 0.84). This rests on 2 spots from a single day, chosen after seeing the results. To
 test it honestly, record a new spot/day and declare the cross-spot rule before scoring.
 
-Re-run (cmd, needs `pip install tensorflow==2.22.0 tensorflow-hub`): `python embed_eval.py extract mfcc`,
+Re-run (cmd, needs `pip install -r requirements-embeddings.txt`): `python embed_eval.py extract mfcc`,
 `python embed_eval.py extract embed` (~34k windows, long), `python embed_eval.py eval`; caches in
 `data/emb_cache/` and the YAMNet download in `models/tfhub_cache/` (both gitignored). `python embeddings.py --bench`
 = per-window latency: on this laptop 2 YAMNet frames per 1 s window, median
@@ -251,8 +270,9 @@ This replays the 101 fold-5 recordings that the hold-out model never saw. Each r
 | `train_piezo.py` | Simulation-trained piezo classifier (`models/piezo_sim.joblib`) |
 | `test_bridge_piezo.py` | Fake-piezo unit tests for the bridge |
 | `firmware/sensor_stream/` | ESP32-S3 firmware streaming mic + piezo at 4 kHz over USB (fallback) |
-| `firmware/sensor_stream_wifi/` | Same stream over Wi-Fi/UDP with sequence numbers (`secrets.example.h` -> `secrets.h`) |
-| `udp_link.py`, `fake_udp_node.py`, `test_udp_source.py` | UDP packet format + `UdpSource` (gaps, loss, jitter, offline); fake Wi-Fi node replaying device WAVs; tests |
+| `firmware/sensor_stream_wifi/` | Same stream over Wi-Fi (UDP broadcast->unicast, UDP fixed IP, or TCP) with sequence numbers (`secrets.example.h` -> `secrets.h`) |
+| `udp_link.py`, `fake_udp_node.py`, `test_udp_source.py`, `test_tcp_source.py` | Packet format, `UdpSource`/`TcpSource` (gaps, loss, jitter, offline, source lock, discovery reply); fake Wi-Fi node (UDP/TCP) replaying device WAVs; tests |
+| `requirements-embeddings.txt` | Optional TensorFlow deps for `embeddings.py` / `embed_eval.py` only |
 | `make_figures.py` | Presentation graphs in outputs/figures/ |
 | `replay_to_dashboard.py` | Publishes hold-out predictions to the backend over MQTT |
 
