@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { Shield, ShieldAlert, ShieldCheck, X, Activity, Radio } from 'lucide-react'
 import { formatNodeName, getClassLabel } from '../utils/labels'
 import { formatTime, formatRelativeTime } from '../utils/time'
+import ThreatSummary from './ThreatSummary'
 
 export default function FenceLine({
   nodes = [],
@@ -291,18 +292,7 @@ export default function FenceLine({
 
             {hoveredNode.lastEvent ? (
               <div className="space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Last Class:</span>
-                  <span className="font-medium text-slate-200">
-                    {hoveredNode.lastEvent.classLabel}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Confidence:</span>
-                  <span className="font-mono text-slate-200">
-                    {hoveredNode.lastEvent.confidencePercent}%
-                  </span>
-                </div>
+                <ThreatSummary event={hoveredNode.lastEvent} size="sm" />
                 <div className="flex justify-between">
                   <span className="text-slate-400">Verification:</span>
                   <span className={hoveredNode.lastEvent.verified ? 'text-emerald-400' : 'text-amber-400'}>

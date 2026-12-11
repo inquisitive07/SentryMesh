@@ -74,7 +74,7 @@ What the bridge sends (Phase 5): the alert keeps the backend's format and adds `
 (the backend ignores extra fields; `verified` stays false). Telemetry (for the correlator) adds `vibration`,
 `piezo_health`, `vib_class`, `vib_conf`; every heartbeat carries `piezo_health` (sent at once when it changes).
 The **mic model alone** decides the alert class and confidence; the piezo outputs are reported next to it.
-Console: `HH:MM:SS  loud 3.5x  sound  mic Digging 98%  vib vibration Digging 40%`.
+Console: `HH:MM:SS  loud 3.5x  sound  THREAT  97%  mic Digging 98%  vib vibration Digging 40%`.
 
 ## Mic model: device-adapted (Phase 5)
 
@@ -101,6 +101,23 @@ climbing_cutting, vehicle.
   model is better but still weak across spots. The final model is trained on **all** rounds, so replaying a
   `real/` recording through it is not a test (it has seen it).
 - Re-run: `python real_eval.py`, `python improve.py`, `python train_device.py` (needs `real/` and the ESC-50 audio).
+
+### Threat score (threat vs no threat)
+
+`threat = 1 - P(normal_noise)` from the smoothed device-model probabilities (0 on quiet windows). The bridge adds
+`"threat"` (0-1, 2 decimals) to telemetry and the alert JSON and prints `THREAT xx%`; the alert gate is unchanged
+(the threat score is information only). The dashboard shows "Threat detected" with the class as "likely <class> (conf)".
+Evaluated with `python threat_eval.py` (same recipe, splits and 3-window smoothing as `improve.py`, same data hash
+d2343da2c17c) -> `outputs/real/threat.json`. Threat = any of the 4 intrusion classes:
+
+| Split | AUC | threshold 0.5: threat windows detected / noise windows flagged | 0.7: detected / flagged | takes (>= 50% windows >= 0.5): threat detected / noise flagged |
+|---|---|---|---|---|
+| leave-one-round-out | 0.86 | 0.93 / 0.41 | 0.80 / 0.27 | 1.00 / 0.33 (44 threat, 12 noise takes) |
+| spot A -> spot B | 0.82 | 0.92 / 0.46 | 0.74 / 0.20 | 1.00 / 0.33 (22 / 6) |
+| spot B -> spot A | 0.88 | 0.89 / 0.34 | 0.69 / 0.14 | 1.00 / 0.33 (22 / 6) |
+
+So "is something there" is much more reliable than "what is it" (5-class window accuracy 0.39-0.49 above), but
+about a third of noise windows still score >= 0.5: the score is shown with the alert, not used to raise alerts.
 
 ## Vibration (piezo): rule-based detector + simulation-trained classifier (Phase 5)
 

@@ -1,0 +1,80 @@
+{
+ "data_hash": "d2343da2c17c",
+ "results": {
+  "LORO": {
+   "auc": 0.8559120724626327,
+   "t0.5": {
+    "win_acc": 0.8541162227602905,
+    "threat_windows_detected": 0.9268104776579353,
+    "noise_windows_false": 0.4124293785310734
+   },
+   "t0.6": {
+    "win_acc": 0.8280871670702179,
+    "threat_windows_detected": 0.8767334360554699,
+    "noise_windows_false": 0.3502824858757062
+   },
+   "t0.7": {
+    "win_acc": 0.7832929782082324,
+    "threat_windows_detected": 0.7981510015408321,
+    "noise_windows_false": 0.2711864406779661
+   },
+   "take": {
+    "acc": 0.9285714285714286,
+    "threat_takes_detected": 1.0,
+    "noise_takes_false": 0.3333333333333333,
+    "n_threat": 44,
+    "n_noise": 12
+   }
+  },
+  "spotA->B": {
+   "auc": 0.8244017306068441,
+   "t0.5": {
+    "win_acc": 0.8401937046004843,
+    "threat_windows_detected": 0.9221879815100154,
+    "noise_windows_false": 0.4604519774011299
+   },
+   "t0.6": {
+    "win_acc": 0.8050847457627118,
+    "threat_windows_detected": 0.8420647149460708,
+    "noise_windows_false": 0.3305084745762712
+   },
+   "t0.7": {
+    "win_acc": 0.7512106537530266,
+    "threat_windows_detected": 0.7388289676425269,
+    "noise_windows_false": 0.2033898305084746
+   },
+   "take": {
+    "acc": 0.9285714285714286,
+    "threat_takes_detected": 1.0,
+    "noise_takes_false": 0.3333333333333333,
+    "n_threat": 22,
+    "n_noise": 6
+   }
+  },
+  "spotB->A": {
+   "auc": 0.8764548675493806,
+   "t0.5": {
+    "win_acc": 0.8365617433414043,
+    "threat_windows_detected": 0.8852080123266564,
+    "noise_windows_false": 0.3418079096045198
+   },
+   "t0.6": {
+    "win_acc": 0.7984261501210653,
+    "threat_windows_detected": 0.8112480739599384,
+    "noise_windows_false": 0.24858757062146894
+   },
+   "t0.7": {
+    "win_acc": 0.7276029055690073,
+    "threat_windows_detected": 0.6918335901386748,
+    "noise_windows_false": 0.14124293785310735
+   },
+   "take": {
+    "acc": 0.9285714285714286,
+    "threat_takes_detected": 1.0,
+    "noise_takes_false": 0.3333333333333333,
+    "n_threat": 22,
+    "n_noise": 6
+   }
+  }
+ }
+}

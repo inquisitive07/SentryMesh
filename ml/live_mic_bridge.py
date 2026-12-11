@@ -28,6 +28,10 @@ at 4 kHz over USB. This script:
      verified stays false). piezo_health also goes into every heartbeat.
  10. --wav: a 2-channel 4 kHz recording from record_session.py / --record (real/R*/...) is replayed as raw
      mic+piezo counts; any other file is the mic only, with a quiet simulated piezo (mid 1950, noise ~4 counts).
+ 11. threat score = 1 - P(normal_noise) from the (smoothed) mic-model probabilities; 0.0 on quiet windows.
+     Added as "threat" (0-1, 2 decimals) to telemetry and the alert JSON; the console shows THREAT xx%.
+     Information only: the alert gate (class, confidence, consecutive windows) is unchanged. Offline evaluation:
+     threat_eval/threat_eval.py -> threat_eval/outputs/real/threat.json.
 
 Run (broker + backend + dashboard running, Serial Monitor CLOSED):
     python live_mic_bridge.py --port COM12
@@ -74,7 +78,7 @@ def window_rms(w):
     return x, float(np.sqrt(np.mean(x ** 2)))
 
 
-def telemetry_packet(node, mic_rms, piezo_rms, mic_floor, piezo_floor, cls, conf, piezo=None):
+def telemetry_packet(node, mic_rms, piezo_rms, mic_floor, piezo_floor, cls, conf, piezo=None, threat=None):
     """Same JSON as the simulator nodes (simulation/sim/node.py), plus the piezo fields (piezo_fields)."""
     floor_db = db(mic_floor)
     out = {"node_id": node, "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -82,7 +86,14 @@ def telemetry_packet(node, mic_rms, piezo_rms, mic_floor, piezo_floor, cls, conf
            "noise_floor": round(floor_db, 2), "top_class": cls, "top_conf": None if conf is None else round(conf, 2)}
     if piezo:
         out.update(piezo_fields(piezo))
+    if threat is not None:
+        out["threat"] = round(threat, 2)
     return out
+
+
+def threat_score(proba, classes):
+    """1 - P(normal_noise); None if the model has no normal_noise class."""
+    return float(1.0 - proba[classes.index(NOISE)]) if NOISE in classes else None
 
 
 def piezo_fields(pz):
@@ -308,16 +319,18 @@ def main():
             now = datetime.now().strftime("%H:%M:%S")
             if rms < a.quiet_factor * baseline:
                 cls, conf, tag = NOISE, 1.0, "quiet"
+                threat = 0.0
                 smoother.reset()
             else:
                 feats = acoustic_features(x)[None, :]
                 proba = smoother(sum(wt * m.predict_proba(feats) for _, m, wt in bundle["models"])[0])
                 k = int(proba.argmax())
                 cls, conf, tag = classes[k], float(proba[k]), "sound"
+                threat = threat_score(proba, list(classes))
 
             if pub and not a.no_telemetry:
                 pub.telemetry(telemetry_packet(a.node, rms, prms, baseline, piezo_base, cls,
-                                               None if tag == "quiet" else conf, pz))
+                                               None if tag == "quiet" else conf, pz, threat))
 
             if cls != NOISE and conf >= a.conf:
                 run_len = run_len + 1 if cls == run_cls else 1
@@ -327,14 +340,16 @@ def main():
 
             vib = pz["level"] + ("" if pz["health"] == "ok" else f"({pz['health']})")
             vc = f"{LABELS[pz['vib_class']]} {pz['vib_conf']:.0%}" if pz["vib_class"] else "-"
-            line = (f"{now}  loud {rms / baseline:5.1f}x  {tag:5s}  mic {LABELS[cls]:17s} {conf:4.0%}  "
+            thr = "THREAT  -- " if threat is None else f"THREAT {threat:4.0%}"
+            line = (f"{now}  loud {rms / baseline:5.1f}x  {tag:5s}  {thr}  mic {LABELS[cls]:17s} {conf:4.0%}  "
                     f"vib {vib:9s} {vc}")
             fire = run_len >= a.consecutive and time.time() - last_alert.get(cls, 0) > a.cooldown
             if fire:
                 last_alert[cls] = time.time()
                 packet = {"node_id": a.node, "timestamp": datetime.now(timezone.utc).isoformat(),
                           "class": cls, "confidence": round(conf, 2), "verified": False,
-                          "vibration": pz["level"], "vib_class": pz["vib_class"], "vib_conf": pz["vib_conf"]}
+                          "vibration": pz["level"], "vib_class": pz["vib_class"], "vib_conf": pz["vib_conf"],
+                          "threat": None if threat is None else round(threat, 2)}
                 line += "   >>> ALERT" + (" sent to dashboard" if pub else " (not sent: --no-mqtt)")
                 if pub:
                     pub.alert(packet)

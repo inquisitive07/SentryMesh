@@ -195,9 +195,10 @@ def test_local_peak_during_storm_is_still_raised():
 
 # --- config v2 (Phase 4b): own-baseline peak test + class consistency in weather -------------------
 def v2_cfg(**weather):
-    """CFG (config.yaml, which carries v2) with the two v2 switches set explicitly; v2_cfg(off) = v1 behaviour."""
+    """CFG (config.yaml, which carries v3) set to v2 explicitly (v3's freeze off); v2_cfg(off) = v1 behaviour."""
     cfg = copy.deepcopy(CFG)
-    cfg["correlator"]["weather"].update({"baseline_window_s": 60.0, "consistency_share": 0.7})
+    cfg["correlator"]["weather"].update({"baseline_window_s": 60.0, "consistency_share": 0.7,
+                                         "baseline_freeze_s": None})
     cfg["correlator"]["weather"].update(weather)
     return cfg
 
@@ -476,3 +477,9 @@ def test_source_window_tells_a_scattered_vehicle_from_weather():
             storm_tick(f, extra=extra)
             f.step()
         assert f.cor.weather.active is expect_weather
+
+
+def test_live_config_correlator_is_frozen_v3():
+    frozen = SIM_DIR / "evaluation" / "frozen_config_v3.yaml"
+    live = yaml.safe_load(open(SIM_DIR / "config.yaml", encoding="utf-8"))["correlator"]
+    assert live == yaml.safe_load(open(frozen, encoding="utf-8"))["correlator"]

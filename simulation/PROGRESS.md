@@ -6,12 +6,12 @@
   live test steps; 9200 runs) | Phase 4b (correlator config v2): done 2026-12-08 (tuned on 1-20, evaluated on
   101-150, stress test + diagnosis; v2 recommended for ~26 m spacing only) | Phase 5: in progress (2026-12-10:
   device mic model + piezo integrated in the bridge; calibration of CAL constants not started) | Phase 5c (measured
-  node classifier option): done 2026-12-10 | Phase 4c (correlator v3 for the measured classifier): tuned + frozen
-  2026-12-11; final evaluation on seeds 201-250 PENDING (user runs it)
+  node classifier option): done 2026-12-10 | Phase 4c (correlator v3 for the measured classifier): done 2026-12-11
+  (tuned on 1-20, final eval 201-250; v3 chosen as the live config from that table)
 
 ## How to run (current)
 From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simulation\requirements.txt` (once).
-- Tests: `cd simulation && python -m pytest -q` (78 tests: 12 sim + 28 correlator + 9 geo/serve/sites + 29 evaluation)
+- Tests: `cd simulation && python -m pytest -q` (79 tests: 12 sim + 29 correlator + 9 geo/serve/sites + 29 evaluation)
 - Evaluation: `python -m evaluation.run_all [--quick] [--only E1,E2] [--force] [--rescore] [--report-only] [--workers N]`
   (quick ~3.5 min; full 9200 runs ~1 h, 4 workers; resumable) -> `evaluation/results/` summary.md, key_results.md,
   `E*/results.csv`, figures. v2: `--config v2` -> `results_v2/` (+ `v1_vs_v2.md`); tuning `python -m evaluation.tune_v2
@@ -37,7 +37,7 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
   storm_wind_rain, storm_with_intruder, cctv_down_then_intruder, node_failure_during_intrusion, quiet_baseline
 
 ## Files (one line each)
-- `config.yaml`: all constants: geo (sites list, active_site dj_hostel), world (+ real_nodes node_01 @ s=26.3), mqtt, node, signal, telemetry, classifier, cctv, correlator
+- `config.yaml`: all constants: geo (sites list, active_site dj_hostel), world (+ real_nodes node_01 @ s=26.3), mqtt, node, signal, telemetry, classifier, cctv, correlator (= frozen v3, tested)
 - `amqtt.yaml`: demo broker, TCP 1883 + websocket 9001 (un-ignored in `simulation/.gitignore`; root ignores amqtt.yaml)
 - `start_demo.bat`: opens broker, backend, dashboard, sim.serve, correlator, viewer in separate cmd windows
 - `sim/`: geo (GeoFrame, sites, `site_at`), world (perimeter, gate, nodes, cameras), sites (CLI), events, signal
@@ -99,7 +99,6 @@ Record: `evaluation/tuning_v2.md`, `diag_v2_cutter.md`. v2 = v1 + (A) `weather.b
 on each node's rise over its own 60 s median, `WeatherMonitor.peak_levels`) + (B) `weather.consistency_share: 0.7` (in
 weather only the fused class counts and must hold >= 70%, `Correlator._consistent`). Tuning storm FA/h 2.92 -> 0.43.
 A's median absorbs a stationary intruder (9.9 -> 0.1 dB after 60 s). v2 for ~26 m spacing only, not 40 m.
-Seeds used: 101-150 (v1/v2), 151-200 (Phase 5c), 201-250 (Phase 4c final): any v4 needs new seeds.
 
 ## Phase 5 so far (2026-12-10): node_01 bridge
 - Mic model = device-adapted (5 classes incl. digging). Held-out (smooth 3): LORO win acc 0.49 / macro-F1 0.48 / take
@@ -110,6 +109,8 @@ Seeds used: 101-150 (v1/v2), 151-200 (Phase 5c), 201-250 (Phase 4c final): any v
 - Status topic stays "online"/"offline"; `piezo_health` in heartbeats (sent at once on change); backend schema and
   correlator parse the new messages. Piezo health badge (asked): backend `nodes.piezo_health`, `/nodes`, WS
   `node_status`; Nodes card ok/stuck/offset (dimmed while offline).
+- Threat score (2026-12-11): bridge `threat` = 1 - P(normal_noise) (smoothed) in telemetry + alert, gate unchanged;
+  `ml/threat_eval.py` LORO AUC 0.86 (ml/README). Dashboard "Threat detected" + "likely <class> (conf)".
 
 ## Phase 5c (2026-12-10): node classifier with the MEASURED confusion matrix
 - `--classifier measured` (run_all) replaces only `classifier.confusion` by `evaluation/measured_confusion.yaml`
@@ -120,23 +121,29 @@ Seeds used: 101-150 (v1/v2), 151-200 (Phase 5c), 201-250 (Phase 4c final): any v
   21.9 vs 3.4; E1 confirmed det 0.99 [0.87] vs 0.99 [0.92]. v2 with measured: storm 4.8/h but det 0.85 [0.74], cutter
   at a node lost 0.14 [0.54] -> Phase 4c.
 
-## Phase 4c: correlator config v3 for the MEASURED classifier (2026-12-11): tuned + frozen, final eval PENDING
+## Phase 4c: correlator config v3 for the MEASURED classifier (2026-12-11): done, v3 = live config
 Record: `evaluation/tuning_v3.md` (all tables). Harness `evaluation/tune_v3.py` (seeds 1-20, both classifiers, storm
 uniform/T1/T2, E1, guard, both cutter stress x 3 weathers; cached sims + stored replays; v2's numbers reproduced).
-- Diagnosis (measured): B (share 0.7) causes the E1 loss (vehicle_at_gate 1.00 -> 0.23: on the small site a vehicle
-  raises most nodes while the 2-3 near ones split vehicle/cutting, so the weather flag turns on, and its class share
-  ~0.40 equals weather's) and the cutter-at-node loss; A alone only costs the midway cutter (rect 0.38 -> 0.65 lost).
-- Declared before scoring (design, objective, constraints): B' class-specific share (`weather.consistency_margin` +
-  `weather_class_share` from the measured noise row), lower fixed share, A' (`baseline_percentile`, `baseline_freeze_s`),
-  and, added after the diagnosis, C (`source_window_s` + `source_min_share`). Objective: storm FA/h (measured, alerts+
-  tel., 6 cells). Constraints vs v1 (measured), each site: E1 det -0.02, WATCH -0.01, walker median +1.5 s, cutter
-  lost (node, midway) +0.05, vehicle FI <= v1, guard -0.05; assumed classifier: no metric worse than v2 by > 0.02.
+- Diagnosis (measured): B (share 0.7) causes the E1 loss (vehicle_at_gate 1.00 -> 0.23: a vehicle's class share ~0.40
+  equals weather's) and the cutter-at-node loss; A alone only costs the midway cutter (rect lost 0.38 -> 0.65).
+- Declared before scoring: B' (`consistency_margin` + `weather_class_share`), lower share, A' (`baseline_percentile`,
+  `baseline_freeze_s`), C added after diagnosis (`source_window_s`/`source_min_share`). Objective storm FA/h
+  (measured); constraints vs v1 per site (E1 det -0.02, WATCH -0.01, walker +1.5 s, cutter lost +0.05, vehicle FI,
+  guard -0.05) and vs v2 for the assumed classifier (0.02).
 - Outcome: no B variant is feasible (best s40: 6.7 FA/h but midway cutter lost 0.85 on rect; with freeze 0.53); C had
   no effect on the vehicle (only 5 s / 0.25 tried, then dropped). Only feasible: **v3 = v1 + baseline_window_s 60 +
   baseline_freeze_s 300** (frozen_config_v3.yaml, sha ef4642f460fe): measured 15.32 -> 11.58 FA/h, all constraints met
   (midway lost 0.33); assumed: all constraints vs v2 met, FA/h 1.57 (v2 0.43, v1 2.92).
 - Code: v3 switches off when absent (v1/v2 replay bit-identical); rolling median now `statistics.median` (same values,
   ~2.5x faster replay; checked identical against stored v2 replays). `--config v3`, `--seeds v3eval` (201-250).
+- Final eval (seeds 201-250, once, `evaluation/v3_compare.md`), DJ [rect], measured: E1 confirmed det v1 1.00 [0.87],
+  v2 0.86 [0.74], v3 1.00 [0.87]; storm FA/h alerts+tel. 22.0 [24.9] / 5.0 [5.0] / 15.6 [16.7]; cutter at a node lost
+  after 60 s 0.00 [0.00] / 0.26 [0.62] / 0.00 [0.00]; midway lost 0.00 [0.36] / 0.20 [1.00] / 0.00 [0.28]. Assumed:
+  detection equal for all three; storm 4.1 [3.9] / 0.3 [0.4] / 2.2 [1.9]; midway confirmed 1.00 [1.00] / 1.00 [0.16]
+  / 1.00 [0.92]. Matches tuning (no change to v3 after it).
+- Decision (user, from that table): live `config.yaml` correlator = v3 (ef4642f460fe; test checks equality). v3 keeps
+  v1's detection with the measured classifier and cuts storm FA ~30%; cost: ~3x v2's storm FA/h (v2 loses detection
+  with the measured classifier). v1/v2 frozen files and results unchanged. Note added to `results*/key_results.md`.
 
 ## Known issues / TODO
 - Small site: vehicle_at_gate false confirmed incidents on the far side (1.22/run, E1); storm_with_intruder 0.08/run.
@@ -151,10 +158,8 @@ uniform/T1/T2, E1, guard, both cutter stress x 3 weathers; cached sims + stored 
 - sim.serve and sim.run use the same MQTT client ids: do not run both at once. No node restore after a failure.
 
 ## Notes for the next phase
-- Phase 4c open: user runs the 6 `--seeds v3eval` folders (commands in the chat / README), then
-  `python -m evaluation.compare_classifier --v3` -> `v3_compare.md`; record results in the Phase 4c section. No
-  changes to v3 after that (seeds 201-250 used once). Live `config.yaml` still carries v2: switch to v3 only if the
-  201-250 results confirm the tuning (decision for the user).
+- Live config = v3. Storm FA with the measured classifier is still 15.6/h: the next gain is a better node model
+  (or piezo fusion), not correlator tuning. Seeds 1-250 are used; any v4 needs new seeds (e.g. 251-300).
 - Re-run `python -m evaluation.run_all --force` after calibrating CAL constants: copy the new config to
   `evaluation/frozen_config.yaml` first (any change there invalidates old runs). Tune only on `--seeds tuning`.
 - Demo fallback: pre-build replay pages with `python -m evaluation.replay_view <run> --no-open`.
