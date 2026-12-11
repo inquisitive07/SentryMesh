@@ -52,3 +52,22 @@ Things to look at: node_01 telemetry rate should be ~2/s (like sim nodes). At re
 should mostly stay below 4.5 dB (the correlator's level margin); if `live_summary` shows many quiet windows above it,
 the bridge's 3 s calibration was too quiet or too short for the room. That is a Phase 5 calibration item, not
 something to tune during the test.
+
+## Wi-Fi node (ESP32 on a power bank) - 10-minute bench test
+Setup (hotspot 2.4 GHz, laptop IP from `ipconfig`, `secrets.h`, firewall rule, Arduino board ESP32S3 Dev Module):
+`ml/README.md`, "Live over Wi-Fi". In the setup table above, step 4 becomes
+`cd ml && python live_mic_bridge.py --udp 5005` (everything else unchanged). ESP32 LED: blinking = connecting,
+solid = streaming.
+
+| # | what | pass if |
+|---|---|---|
+| 1 | Quiet first: USB run (`--port COMx`), note "Baseline loudness ... noise floor X dBFS", Ctrl+C. Then the Wi-Fi run in the same place, same quiet: note its floor | Wi-Fi floor within ~2 dB of USB (Wi-Fi bursts can add supply noise to the ADC) and bridge lines mostly `quiet` |
+| 2 | Power bank, node 3-5 m from the laptop (then once in the real demo spot), 10 min, normal room noise | `link loss` column mostly 0.0%; Ctrl+C link summary: lost < 1% of packets, no node restarts |
+| 3 | Stamp/knock next to the node 5 times, ~1 min apart; watch the dashboard | each gives `>>> ALERT` and appears on the dashboard within ~2 s of the sound (~1-1.5 s is the 2-window gate itself) |
+| 4 | Switch the power bank off for 10 s, then on | bridge prints `LINK OFFLINE` ~5 s after, node_01 offline on dashboard/correlator; after power-on LED solid again, `LINK ONLINE`, a `LINK GAP` line (`node restarts 1`), node online |
+| 5 | Turn the hotspot off for 20 s, then on | LED blinks, offline after 5 s, reconnects by itself (within ~15-30 s), online again |
+
+Report: the two floor values (test 1), the Ctrl+C link summary and the jitter range seen (test 2), the 5 alert
+delays (test 3), and anything from tests 4-5. If loss is above 1%: move the node closer / line of sight to the
+phone, keep the phone's other traffic low. **USB fallback** for the demo: flash `ml/firmware/sensor_stream/`, plug
+in USB, `python live_mic_bridge.py --port COM12` (Serial Monitor closed).

@@ -1,0 +1,94 @@
+"""Fake Wi-Fi node: replays a device recording (2-channel 4 kHz, from record_session.py, e.g. real/R1/...) as the
+UDP packets of firmware/sensor_stream_wifi, so live_mic_bridge.py --udp can be tested without the ESP32.
+
+Same format (0xA5 0x5A, uint32 seq, 200 mic/piezo uint16 pairs), real-time pacing (50 ms per packet on an absolute
+schedule, so no drift). Optional simulated faults: random loss (the packet is not sent, seq still advances, like
+the ESP32), bursts of loss, send-time jitter, and a pause (stop sending for N s, like a node out of Wi-Fi range).
+
+    python fake_udp_node.py real\\R1\\s1_A_dig_5m_01.wav                      # to 127.0.0.1:5005
+    python fake_udp_node.py real\\R1\\s1_A_noise_0m_01.wav real\\R1\\s1_A_dig_5m_01.wav   # files back to back
+    python fake_udp_node.py real\\R1\\s1_A_dig_5m_01.wav --loss 0.02 --loop  # 2% random loss, repeat the file
+    python fake_udp_node.py FILE --pause-at 10 --pause-for 7                 # bridge should go offline, then online
+    python fake_udp_node.py FILE --burst-every 5 --burst-len 4               # 4 packets lost every 5 s
+"""
+import argparse
+import socket
+import time
+
+import numpy as np
+
+from config import FS
+from udp_link import BLOCK, BLOCK_S, pack_packet
+
+
+def load_device_wav(path):
+    import soundfile as sf
+    info = sf.info(path)
+    if not (info.channels == 2 and info.samplerate == FS and info.subtype == "PCM_16"):
+        raise SystemExit(f"{path}: need a 2-channel {FS} Hz 16-bit device recording (mic, piezo raw counts)")
+    a, _ = sf.read(path, dtype="int16", always_2d=True)
+    return np.clip(a[:, 0], 0, 4095), np.clip(a[:, 1], 0, 4095)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("wav", nargs="+", help="one or more device recordings, played back to back")
+    p.add_argument("--host", default="127.0.0.1", help="laptop / bridge address")
+    p.add_argument("--port", type=int, default=5005)
+    p.add_argument("--loss", type=float, default=0.0, help="probability that a packet is lost (0-1)")
+    p.add_argument("--burst-every", type=float, default=0.0, help="lose --burst-len packets every N s (0 = off)")
+    p.add_argument("--burst-len", type=int, default=4)
+    p.add_argument("--jitter-ms", type=float, default=0.0, help="random send delay 0..N ms per packet")
+    p.add_argument("--pause-at", type=float, help="stop sending at this time (s)...")
+    p.add_argument("--pause-for", type=float, default=7.0, help="...for this many s (seq keeps advancing)")
+    p.add_argument("--loop", action="store_true", help="repeat the file")
+    p.add_argument("--duration", type=float, help="stop after this many s")
+    p.add_argument("--seed", type=int, default=0)
+    a = p.parse_args()
+
+    parts = [load_device_wav(w) for w in a.wav]
+    mic, piezo = np.concatenate([m for m, _ in parts]), np.concatenate([q for _, q in parts])
+    n_blocks = len(mic) // BLOCK
+    rng = np.random.default_rng(a.seed)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    print(f"Sending {', '.join(a.wav)} ({n_blocks * BLOCK_S:.1f} s) to {a.host}:{a.port}; loss {a.loss:.1%}"
+          + (f", burst {a.burst_len} every {a.burst_every:g} s" if a.burst_every else "")
+          + (f", pause {a.pause_for:g} s at {a.pause_at:g} s" if a.pause_at is not None else ""))
+    t0 = time.perf_counter()
+    seq = sent = dropped = 0
+    next_burst = a.burst_every or None
+    burst_left = 0
+    try:
+        while True:
+            t = seq * BLOCK_S
+            if a.duration is not None and t >= a.duration:
+                break
+            k = seq % n_blocks
+            if seq and k == 0 and not a.loop:
+                break
+            wait = t0 + t - time.perf_counter()
+            if wait > 0:
+                time.sleep(wait)
+            if next_burst is not None and t >= next_burst:
+                burst_left, next_burst = a.burst_len, next_burst + a.burst_every
+            paused = a.pause_at is not None and a.pause_at <= t < a.pause_at + a.pause_for
+            lose = paused or burst_left > 0 or rng.random() < a.loss
+            burst_left = max(0, burst_left - 1)
+            if lose:
+                dropped += 1
+            else:
+                if a.jitter_ms:
+                    time.sleep(rng.uniform(0, a.jitter_ms) / 1000.0)
+                s = slice(k * BLOCK, (k + 1) * BLOCK)
+                sock.sendto(pack_packet(seq, mic[s], piezo[s]), (a.host, a.port))
+                sent += 1
+            seq += 1
+            if seq % 200 == 0:
+                print(f"t={t + BLOCK_S:6.1f} s  sent {sent}  not sent {dropped} ({100 * dropped / seq:.1f}%)")
+    except KeyboardInterrupt:
+        pass
+    print(f"Done: {seq} packets, sent {sent}, not sent {dropped} ({100 * dropped / max(seq, 1):.1f}%)")
+
+
+if __name__ == "__main__":
+    main()

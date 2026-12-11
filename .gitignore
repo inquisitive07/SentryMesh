@@ -19,3 +19,4 @@ ml/data/*.npz
 ml/data/ESC-50/
 ml/data/emb_cache/
 ml/models/tfhub_cache/
+ml/firmware/sensor_stream_wifi/secrets.h

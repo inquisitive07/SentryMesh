@@ -8,7 +8,8 @@
   device mic model + piezo integrated in the bridge; calibration of CAL constants not started) | Phase 5c (measured
   node classifier option): done 2026-12-10 | Phase 4c (correlator v3 for the measured classifier): done 2026-12-11
   (tuned on 1-20, final eval 201-250; v3 chosen as the live config from that table) | Phase 5d (YAMNet embeddings
-  for the mic model): done 2026-12-11, result KEEP MFCC (rule declared before the run)
+  for the mic model): done 2026-12-11, result KEEP MFCC (rule declared before the run) | Wi-Fi node (UDP stream,
+  laptop stays gateway): done 2026-12-11 in software (fake node + tests); hardware bench test pending
 
 ## How to run (current)
 From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simulation\requirements.txt` (once).
@@ -18,7 +19,9 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
   `evaluation/results*/`. Tuning/compare tools (`tune_v2`, `tune_v3`, `diag_v2_cutter`, `measured_confusion build`,
   `compare_classifier [--v3]`): usage in their docstrings and in `tuning_v2.md` / `tuning_v3.md`.
 - Bridge (ml/, cmd): `python live_mic_bridge.py --port COM12 [--legacy] [--no-piezo-model]`; no ESP32:
-  `python live_mic_bridge.py --wav real\R1\s1_A_dig_5m_01.wav --no-mqtt`; tests: `python -m pytest -q test_bridge_piezo.py` (6)
+  `python live_mic_bridge.py --wav real\R1\s1_A_dig_5m_01.wav --no-mqtt`; Wi-Fi: `python live_mic_bridge.py --udp 5005`,
+  fake node: `python fake_udp_node.py real\R1\s1_A_noise_0m_01.wav real\R1\s1_A_dig_5m_01.wav [--loss 0.02]
+  [--pause-at 26 --pause-for 7]`; tests: `python -m pytest -q test_bridge_piezo.py test_udp_source.py` (6 + 10)
 - Live test with the real node: `LIVE_TEST.md`; then `python -m correlator.live_summary runs\live_<timestamp>`
 - Offline backup view: `python -m evaluation.replay_view runs\<run>` -> `<run>\replay.html` (`#t=60&play`)
 - Sites: `python -m sim.sites --list`; `python -m sim.sites <lat> <lon>` -> which site the point is in
@@ -58,6 +61,9 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
   device mic model, vibration detector, piezo classifier, `piezo_health`; see ml/README). ml/ Phase 5 files are
   user-supplied (models, `real/` R1,R4 spot A / R5,R6 spot B, real_eval, improve, train_*); `test_bridge_piezo.py` mine;
   5d mine: `ml/embeddings.py` (YAMNet wrapper, `--bench`), `ml/embed_eval.py` (extract|eval) -> `outputs/real/embeddings.md/.json`
+- Wi-Fi node (mine): `ml/firmware/sensor_stream_wifi/` (.ino + `secrets.example.h`; `secrets.h` gitignored), `ml/udp_link.py`
+  (packet, UdpSource, LinkStats), `ml/fake_udp_node.py`, `ml/test_udp_source.py`; `--udp` in `live_mic_bridge.py`;
+  docs: ml/README "Live over Wi-Fi", `LIVE_TEST.md` "Wi-Fi node" (10-min bench test, USB fallback)
 
 ## Results
 Phase 4 (`results/key_results.md`, seeds 101-150, mean ± 95% CI; corr. = alerts+tel.; DJ Hostel [rectangle]):
@@ -83,18 +89,13 @@ Phase 4 (2026-12-08):
   start time (reproducible); three modes, one rule set (`metrics.py`).
 - Matching: alarm within 5 s and 2 x the site's baseline 8-node spacing. Raw alarm = alert; correlated = ever-confirmed
   incident (WATCH view also unconfirmed, non-suppressed). Closing rows ignored; carry-over credit only with new evidence.
-- E3R: node layout shifted by a random fraction of a spacing per seed (own RNG). Aggregation per seed first, then
-  mean ± 95% t-CI. Rectangle: scenarios/gate/cameras mapped by relative arc length.
-- E2N weather (`signal.environment.nonuniform`, off by default, CAL): front 5 m/s, shelter 3 dB, rain patches 80 m;
-  same total energy, own RNG. Experiments override only `signal`; config_sha `<frozen>+<overrides hash>`.
-- Provenance `-dirty` = code/yaml changes in sim/, correlator/, scenarios/, evaluation/. Run logs gitignored.
+- E3R: layout shifted by a random fraction of a spacing per seed; aggregate per seed, then mean ± 95% t-CI.
+  E2N weather (`signal.environment.nonuniform`, CAL): front 5 m/s, shelter 3 dB, rain patches 80 m, same energy.
+  Experiments override only `signal`; config_sha `<frozen>+<overrides hash>`; `-dirty` = code changes. Logs gitignored.
 
-## Phase 4b: correlator config v2 (weather rejection robust to non-uniform weather)
-Record: `evaluation/tuning_v2.md`, `diag_v2_cutter.md`. v2 = v1 + (A) `weather.baseline_window_s: 60` (local-peak test
-on each node's rise over its own 60 s median, `WeatherMonitor.peak_levels`) + (B) `weather.consistency_share: 0.7` (in
-weather only the fused class counts and must hold >= 70%, `Correlator._consistent`). Tuning storm FA/h 2.92 -> 0.43.
-A's median absorbs a stationary intruder (9.9 -> 0.1 dB after 60 s). v2 for ~26 m spacing only, not 40 m.
-
+## Phase 4b: correlator config v2 (record: `evaluation/tuning_v2.md`, `diag_v2_cutter.md`)
+v2 = v1 + `weather.baseline_window_s: 60` (rise over each node's own 60 s median) + `weather.consistency_share: 0.7`.
+Tuning storm FA/h 2.92 -> 0.43; the 60 s median absorbs a stationary intruder. v2 for ~26 m spacing only.
 ## Phase 5 so far (2026-12-10): node_01 bridge
 - Mic model = device-adapted (5 classes incl. digging). Held-out (smooth 3): LORO win acc 0.49 / macro-F1 0.48 / take
   0.64; spot A->B 0.44/0.42/0.54; B->A 0.39/0.32/0.46. Sim default 0.80 NOT changed (only DOWN, at calibration).
@@ -107,31 +108,31 @@ A's median absorbs a stationary intruder (9.9 -> 0.1 dB after 60 s). v2 for ~26 
 - Threat score (2026-12-11): bridge `threat` = 1 - P(normal_noise) (smoothed) in telemetry + alert, gate unchanged;
   `ml/threat_eval.py` LORO AUC 0.86 (ml/README). Dashboard "Threat detected" + "likely <class> (conf)".
 
-## Phase 5d (2026-12-11): YAMNet embeddings vs MFCC for the mic model: KEEP MFCC
-- TF 2.22 + tensorflow-hub in the venv (optional deps, ml/requirements.txt comments). 4k->16k, [mean,std] of frame
-  embeddings (2048-d). Same audio for both features (identical ESC mixes per split, seed 1000+i). Caches
-  `ml/data/emb_cache/`, `ml/models/tfhub_cache/` gitignored. Commands: `python embed_eval.py extract mfcc|embed`, `eval`.
-- Rule (declared, user confirmed): embed+LR+"clean+mixed x3" vs MFCC+HGB same recipe; LORO smooth3 win acc +0.05 AND
-  A->B not worse. Got LORO 0.527 vs 0.526 (+0.001), A->B 0.455 vs 0.429 -> keep MFCC; bridge/ESP32/sim matrix unchanged.
-- Post-hoc only: cross-spot embeddings better (B->A 0.55 vs 0.40; all embed configs >= 0.45 both directions vs MFCC
-  0.43/0.40); threat AUC not better (A->B 0.78 vs 0.84). 2 spots, 1 day: needs a new spot/day + declared rule.
-- MFCC baseline 0.53 here vs card 0.49 (other random mixes): ~0.04 run-to-run spread from mixing alone.
-  Latency (`embeddings.py --bench`, laptop): 2 frames/window, median 14.6 ms, p95 17.9 ms (< 200 ms; not the issue).
+## Wi-Fi node (2026-12-11): ESP32 streams over UDP, laptop stays the gateway
+- Packet = USB format + uint32 seq (806 B, 50 ms); seq advances for unsent blocks too, so every loss is visible.
+  Firmware: 4 kHz hw timer -> top-priority sampler task on core 1 (Wi-Fi on core 0), 16-slot queue, setSleep(false),
+  reconnect restart after 15 s down. Written for esp32 core 3.x (2.x via #if); NOT compiled here (no arduino-cli).
+- Gap rule: a seq gap empties the window buffers + smoother + alert run (no window spans missing samples; nothing
+  is filled in). Late/dup dropped; seq back > 100, or any seq back after offline = restart (gap, not loss).
+  Silence 5 s -> status offline + heartbeats paused (a heartbeat would mark it online in the backend); resume -> online.
+- Checked: loss-free UDP = line-for-line the `--wav` output of the same file; E2E fake node -> bridge -> amqtt with
+  2% loss + 7 s pause: offline 5.3 s after silence, online on resume, digging alerts delivered. 2% loss drops ~40%
+  of windows (a lost packet kills the 2 windows containing it) -> bench target < 1% loss.
 
-## Phase 5c (2026-12-10): node classifier with the MEASURED confusion matrix
-- `--classifier measured` (run_all) replaces only `classifier.confusion` by `evaluation/measured_confusion.yaml`
-  (config_sha `<frozen>+cm<hash>`; refused with E4). Matrix: ml/improve.py "+ESC clean+mixed, real x3", LORO, smooth3,
-  re-run on Windows (0.51 vs improve.json 0.4927 smooth3; ESC mixing not bit-reproducible, tolerance 0.03, both in
-  the yaml). Mapping 1:1 noise/walk/dig/cut/vehicle -> sim classes (cut = cutting only); 1-s windows / 0.5-s hop = tick.
-- Results (seeds 151-200, `classifier_compare.md`): measured vs assumed, v1: E2N storm FA/h raw 82 vs 24, alerts+tel.
-  21.9 vs 3.4; E1 confirmed det 0.99 [0.87] vs 0.99 [0.92]. v2 with measured: storm 4.8/h but det 0.85 [0.74], cutter
-  at a node lost 0.14 [0.54] -> Phase 4c.
-
+## Phase 5d (2026-12-11): YAMNet embeddings vs MFCC: KEEP MFCC (record: ml/README, `outputs/real/embeddings.md`)
+- Declared rule: embed+LR beats MFCC+HGB by >= +0.05 LORO smooth3 win acc AND A->B not worse. Got +0.001 (0.527 vs
+  0.526), A->B 0.455 vs 0.429 -> keep MFCC. Post-hoc only: cross-spot better (B->A 0.55 vs 0.40), threat AUC not;
+  needs a new spot/day + declared rule. ~0.04 run-to-run spread from ESC mixing. Latency median 14.6 ms (not the issue).
+  Optional deps TF 2.22 + tensorflow-hub; caches `ml/data/emb_cache/`, `ml/models/tfhub_cache/` gitignored.
+## Phase 5c (2026-12-10): node classifier with the MEASURED confusion matrix (`classifier_compare.md`)
+- `--classifier measured` replaces only `classifier.confusion` by `evaluation/measured_confusion.yaml` (config_sha
+  `<frozen>+cm<hash>`; refused with E4); from ml/improve.py LORO smooth3 (0.51; tolerance 0.03 in the yaml).
+- Seeds 151-200, v1: E2N storm FA/h raw 82 vs 24 (assumed), alerts+tel. 21.9 vs 3.4; E1 det 0.99 [0.87] vs 0.99 [0.92].
+  v2 + measured: storm 4.8/h but det 0.85 [0.74], cutter at a node 0.14 [0.54] -> Phase 4c.
 ## Phase 4c: correlator config v3 for the MEASURED classifier (2026-12-11): done, v3 = live config
 Full record: `evaluation/tuning_v3.md` (tuning, seeds 1-20, both classifiers) and `evaluation/v3_compare.md` (final).
-- Diagnosis: v2's B (share 0.7) costs E1 (vehicle_at_gate) and the cutter at a node with the measured classifier; no
-  B variant was feasible under the declared constraints. Only feasible: **v3 = v1 + baseline_window_s 60 +
-  baseline_freeze_s 300** (`frozen_config_v3.yaml`, sha ef4642f460fe). v3 switches off when absent (v1/v2 identical).
+- v2's B costs E1 and the cutter with the measured classifier; only feasible: **v3 = v1 + baseline_window_s 60 +
+  baseline_freeze_s 300** (`frozen_config_v3.yaml`, sha ef4642f460fe); off when absent (v1/v2 identical).
 - Final eval (seeds 201-250, once), DJ [rect], measured: E1 confirmed det v1/v2/v3 1.00 [0.87] / 0.86 [0.74] /
   1.00 [0.87]; storm FA/h 22.0 [24.9] / 5.0 [5.0] / 15.6 [16.7]; cutter at a node lost 0.00 / 0.26 [0.62] / 0.00.
   Assumed: storm 4.1 / 0.3 / 2.2, detection equal. Matches tuning.
@@ -144,6 +145,8 @@ Full record: `evaluation/tuning_v3.md` (tuning, seeds 1-20, both classifiers) an
 - E2/E6 weather is spatially uniform (identical raw weather alerts on both sites per seed); E2N's non-uniform model
   is uncalibrated. Bridge: quiet windows can sit 4-6 dB over the calibration floor (quiet = below 2x RMS), above the
   correlator's 4.5 dB level margin: check with live_summary in the live test (Phase 5 calibration).
+- Wi-Fi node: firmware untested on hardware; LIVE_TEST.md "Wi-Fi node" bench test (floor vs USB, loss < 1%, alert
+  <= ~2 s, power/hotspot off) not yet run. `LAPTOP_IP` is fixed in `secrets.h` (re-flash if the hotspot changes it).
 - Sites `industry` and `rvce_campus`: names and corners to be added; their gate sides too.
 - Walker latency: first node's incident is only WATCH until the 2nd node hears it.
 - Two intruders close together merge into one incident. Live correlator uses receive time (sim must run at speed 1).
