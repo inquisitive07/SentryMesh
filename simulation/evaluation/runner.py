@@ -29,7 +29,8 @@ from . import metrics
 
 EVAL_DIR = Path(__file__).resolve().parent
 FROZEN = EVAL_DIR / "frozen_config.yaml"            # correlator config v1 (Phase 4)
-FROZEN_BY_VERSION = {"v1": FROZEN, "v2": EVAL_DIR / "frozen_config_v2.yaml"}   # v2: Phase 4b (correlator only)
+FROZEN_BY_VERSION = {"v1": FROZEN, "v2": EVAL_DIR / "frozen_config_v2.yaml",     # v2: Phase 4b (correlator only)
+                     "v3": EVAL_DIR / "frozen_config_v3.yaml"}                     # v3: Phase 4c (correlator only)
 EXPERIMENTS = EVAL_DIR / "experiments.yaml"
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)   # fixed sim start time: runs are reproducible byte for byte
 

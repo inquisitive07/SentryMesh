@@ -402,3 +402,35 @@ def test_measured_classifier_replaces_only_the_confusion_matrix(tmp_path, monkey
     classes = load_yaml(FROZEN)["classifier"]["classes"]
     assert preds == {classes[(classes.index("climbing_cutting") + 1) % len(classes)]}       # the fake matrix's choice
     assert json.loads((run / "meta.json").read_text())["classifier"] == "measured"
+
+
+# --- Phase 4c: correlator config v3 ---------------------------------------------------------------
+def test_config_v3_only_adds_baseline_freeze_and_v1_v2_unchanged():
+    from evaluation.run_all import out_root, seeds_for
+    from evaluation.runner import EVAL_DIR, FROZEN_BY_VERSION, file_sha
+    assert file_sha(FROZEN_BY_VERSION["v1"]) == "45525c7a0a79"
+    assert file_sha(FROZEN_BY_VERSION["v2"]) == "3f3f8636504f"
+    v1, v3 = (load_yaml(FROZEN_BY_VERSION[k]) for k in ("v1", "v3"))
+    w3 = v3["correlator"]["weather"]
+    assert {k: w3.pop(k) for k in ("baseline_window_s", "baseline_freeze_s")} == \
+        {"baseline_window_s": 60.0, "baseline_freeze_s": 300.0}
+    assert v1 == v3                                                           # nothing else differs
+    exp = load_yaml(EXPERIMENTS)
+    assert seeds_for(exp, "v3eval", False) == list(range(201, 251))
+    assert out_root("v3eval", False, "v3", "measured") == EVAL_DIR / "results_v3_v3eval_measured"
+    assert out_root("v3eval", False, "v1", "assumed") == EVAL_DIR / "results_v3eval"
+
+
+def test_tune_v3_constraints_follow_the_declared_rule():
+    from evaluation import tune_v3 as T
+    sites = T.SITES
+    ref = {f"{k}|{s}": v for s in sites for k, v in
+           {"det": 0.90, "watch": 0.96, "walk": 10.0, "lost_node": 0.0, "lost_mid": 0.38, "veh": 0.35,
+            "guard": 1.0}.items()}
+    ok = dict(ref, **{"det|rect_100x60": 0.88, "walk|dj_hostel": 11.5, "lost_mid|rect_100x60": 0.43})
+    bad = dict(ref, **{"det|rect_100x60": 0.87, "lost_mid|rect_100x60": 0.44, "veh|dj_hostel": 0.36})
+    S = {"v1": ref, "ok": ok, "bad": bad}
+    assert T.check(S, "ok", "v1") == []
+    assert set(T.check(S, "bad", "v1")) == {"det re", "lost_mid re", "veh dj"}
+    assert T.check(S, "ok", "v1", T.ASSUMED_SLACK) == ["walk dj", "lost_mid re"]       # assumed: 0.02 slack on all
+    assert max(T.SEEDS) <= 20 and T.TUNE_WEATHER is __import__("evaluation.tune_v2").tune_v2.TUNE_WEATHER

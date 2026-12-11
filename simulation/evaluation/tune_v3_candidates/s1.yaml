@@ -1,0 +1,12 @@
+# Stage 1 (screen on E1 + guard, measured): B' / fixed share, each with and without C; all with v2's A (60 s median)
+_wcs: &wcs {walk_run: 0.1008, vehicle: 0.4034, digging: 0.1765, climbing_cutting: 0.3193}
+m15: {weather: {baseline_window_s: 60.0, consistency_margin: 0.15, weather_class_share: *wcs}}
+s50: {weather: {baseline_window_s: 60.0, consistency_share: 0.5}}
+C5_25: {weather: {baseline_window_s: 60.0, consistency_share: 0.7, source_window_s: 5.0, source_min_share: 0.25}}
+m15_C5_25: {weather: {baseline_window_s: 60.0, consistency_margin: 0.15, weather_class_share: *wcs, source_window_s: 5.0, source_min_share: 0.25}}
+s50_C5_25: {weather: {baseline_window_s: 60.0, consistency_share: 0.5, source_window_s: 5.0, source_min_share: 0.25}}
+# Stage 1b (after the E1 screen: m15 / s50 still lose vehicle_at_gate on the rectangle)
+m05: {weather: {baseline_window_s: 60.0, consistency_margin: 0.05, weather_class_share: *wcs}}
+m10: {weather: {baseline_window_s: 60.0, consistency_margin: 0.10, weather_class_share: *wcs}}
+s40: {weather: {baseline_window_s: 60.0, consistency_share: 0.4}}
+s45: {weather: {baseline_window_s: 60.0, consistency_share: 0.45}}

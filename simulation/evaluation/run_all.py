@@ -6,6 +6,7 @@ cores, skips runs that are already finished with the same frozen config (resumab
 interruption), then writes results.csv per experiment, summary.md and figures (evaluation.report).
 Output: evaluation/results/ (evaluation seeds 101-150), results_quick/ (--quick), results_tuning/ (tuning seeds).
 --config v2 (correlator config v2, frozen_config_v2.yaml): results_v2/, results_v2_quick/, results_v2_tuning/.
+Phase 4c: --config v3, --seeds v3eval (201-250) -> results[_v2|_v3]_v3eval[_measured]/; compare_classifier --v3.
 Phase 5c: --seeds new (151-200) -> results[_v2]_new/; --classifier measured -> ..._measured/ (device mic model's
 measured confusion matrix, evaluation/measured_confusion.yaml); compare with python -m evaluation.compare_classifier.
 """
@@ -105,8 +106,9 @@ def _rescore(args: tuple[str, str, float]) -> str | None:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quick", action="store_true", help="5 seeds per setting (fast check)")
-    ap.add_argument("--seeds", choices=["evaluation", "tuning", "new"], default="evaluation",
-                    help="seed set from experiments.yaml: evaluation 101-150, tuning 1-20, new 151-200 (Phase 5c)")
+    ap.add_argument("--seeds", choices=["evaluation", "tuning", "new", "v3eval"], default="evaluation",
+                    help="seed set from experiments.yaml: evaluation 101-150, tuning 1-20, new 151-200 (Phase 5c), "
+                         "v3eval 201-250 (Phase 4c)")
     ap.add_argument("--classifier", choices=["assumed", "measured"], default="assumed",
                     help="node confusion matrix: assumed = frozen config (0.80 diagonal); measured = device mic "
                     "model, evaluation/measured_confusion.yaml (Phase 5c)")
@@ -165,7 +167,7 @@ def main(argv=None):
 
     from .report import build_report
     # the report always covers every experiment, except in the Phase 5c folders (only E1, E2N, E5 are run there)
-    rep_only = (only or set(exp_cfg["experiments"])) if (a.seeds == "new" or a.classifier == "measured") else None
+    rep_only = (only or set(exp_cfg["experiments"])) if (a.seeds in ("new", "v3eval") or a.classifier == "measured")         else None
     build_report(root, exp_cfg, rep_only, seeds, git, sha, frozen=frozen,
                  note=f"Node classifier: **{a.classifier}** confusion matrix"
                       + (" (`evaluation/measured_confusion.yaml`)." if a.classifier == "measured"

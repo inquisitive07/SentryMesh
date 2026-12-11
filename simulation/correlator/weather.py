@@ -10,9 +10,22 @@ the node is a clear local peak above the other nodes and its neighbours.
 Config v2 (Phase 4b) option, off when absent (= v1): `baseline_window_s` - the local-peak test uses each node's RISE
 over its own rolling baseline (median of its excess over the last baseline_window_s) instead of its absolute level,
 so a node that is always louder in wind (exposed, no shelter) does not stand out from its neighbours.
+
+Config v3 (Phase 4c) options for that baseline, off when absent (= v2 behaviour):
+- `baseline_percentile` (default 50 = median): a low percentile over a longer window keeps a stationary intruder
+  (present for part of the window) out of the baseline.
+- `baseline_freeze_s`: the baseline of a node stops updating while the node has class evidence in an open incident
+  (`hold_nodes`, set by the Correlator each tick), for at most this many seconds per freeze, so a stationary
+  intruder is not absorbed into it; after the cap the node's baseline updates again (a storm-long weather incident
+  cannot freeze it for ever).
+- `source_window_s` + `source_min_share`: the "real source, not weather" test counts, per raised node, its DOMINANT
+  non-noise class over the last source_window_s (the class must hold >= source_min_share of that node's telemetry
+  ticks in the window) instead of the class of the current tick only. A ~50%-accurate node hearing a vehicle says
+  "vehicle" on ~1/3 of its ticks and weather says it on ~1/7: per tick the two look alike, over a few seconds not.
 """
 from __future__ import annotations
 
+import statistics
 from collections import defaultdict, deque
 
 import numpy as np
@@ -42,6 +55,16 @@ class WeatherMonitor:
         self.baseline_window = None if bw is None else float(bw)
         self.level_hist: dict[str, deque] = defaultdict(deque)   # node -> (t, excess) over baseline_window
         self.baseline: dict[str, float] = {}
+        bp = w.get("baseline_percentile")               # config v3; absent/null = median (v2)
+        self.baseline_pct = 50.0 if bp is None else float(bp)
+        bf = w.get("baseline_freeze_s")                 # config v3; absent/null = never frozen (v2)
+        self.freeze_cap = None if bf is None else float(bf)
+        self.hold_nodes: set[str] = set()               # nodes with class evidence in an open incident (Correlator)
+        self.freeze_start: dict[str, float] = {}
+        sw = w.get("source_window_s")                   # config v3; absent/null = per-tick agreement (v1/v2)
+        self.source_window = None if sw is None else float(sw)
+        self.source_min_share = float(w.get("source_min_share") or 0.0)
+        self.class_hist: dict[str, deque] = defaultdict(deque)    # node -> (t, class or None) per telemetry tick
         self.history: deque[tuple[float, bool]] = deque()
         self.last_on = -np.inf
         self.active = False
@@ -52,6 +75,13 @@ class WeatherMonitor:
     # --- inputs -----------------------------------------------------------------------------------
     def on_telemetry(self, t: float, tel: Telemetry):
         self.telemetry[tel.node_id] = (t, tel)
+        if self.source_window is not None:
+            vote = tel.top_class if (tel.top_class != "normal_noise" and tel.top_conf is not None
+                                     and tel.top_conf >= self.source_min_conf) else None
+            h = self.class_hist[tel.node_id]
+            h.append((t, vote))
+            while h and h[0][0] <= t - self.source_window:
+                h.popleft()
 
     def on_alert(self, t: float, node_id: str, cls: str, conf: float):
         if cls != "normal_noise" and conf < self.weak_conf:
@@ -98,6 +128,18 @@ class WeatherMonitor:
         # Weather is heard as noise. If several raised nodes agree on the same non-noise class
         # (e.g. a loud vehicle heard along the whole fence) it is a real source, not weather.
         agree = defaultdict(int)
+        if self.source_window is not None:
+            for n in raised:
+                h = [c for tt, c in self.class_hist.get(n, ()) if tt > t - self.source_window]
+                votes = defaultdict(int)
+                for c in h:
+                    if c is not None:
+                        votes[c] += 1
+                if votes:
+                    c = max(votes, key=votes.get)
+                    if votes[c] >= self.source_min_share * len(h):
+                        agree[c] += 1
+            return not agree or max(agree.values()) < self.source_agree
         for n in raised:
             rec = self.telemetry.get(n)
             if rec and t - rec[0] <= FRESH_S:
@@ -131,11 +173,22 @@ class WeatherMonitor:
 
     def _update_baseline(self, t: float):
         for nid, lv in self.current_levels(t).items():
+            if self.freeze_cap is not None and nid in self.baseline:
+                if nid in self.hold_nodes:
+                    t0 = self.freeze_start.setdefault(nid, t)
+                    if t - t0 <= self.freeze_cap:
+                        continue                  # frozen: keep the baseline from before the evidence
+                else:
+                    self.freeze_start.pop(nid, None)
             h = self.level_hist[nid]
             h.append((t, lv))
             while h and h[0][0] <= t - self.baseline_window:
                 h.popleft()
-            self.baseline[nid] = float(np.median([v for _, v in h]))
+            vals = [v for _, v in h]
+            # statistics.median = np.median (same middle value / mean of the two middle values), much faster on
+            # these short lists (the replay's hot spot)
+            self.baseline[nid] = float(statistics.median(vals) if self.baseline_pct == 50.0
+                                       else np.percentile(vals, self.baseline_pct))
 
     def peak_levels(self, t: float) -> dict[str, float]:
         """Levels used by the local-peak test: excess over the floor (v1), or rise over the node's own rolling

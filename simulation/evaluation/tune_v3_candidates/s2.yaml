@@ -1,0 +1,7 @@
+# Stage 2: best B from the screen (fixed share 0.40) with A variants (A' = baseline that does not absorb a source)
+s40: {weather: {baseline_window_s: 60.0, consistency_share: 0.4}}
+s40_noA: {weather: {consistency_share: 0.4}}
+s40_p10w300: {weather: {baseline_window_s: 300.0, baseline_percentile: 10.0, consistency_share: 0.4}}
+s40_p20w180: {weather: {baseline_window_s: 180.0, baseline_percentile: 20.0, consistency_share: 0.4}}
+s40_frz300: {weather: {baseline_window_s: 60.0, baseline_freeze_s: 300.0, consistency_share: 0.4}}
+frz300_noB: {weather: {baseline_window_s: 60.0, baseline_freeze_s: 300.0}}
