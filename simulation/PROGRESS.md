@@ -116,6 +116,7 @@ A's median absorbs a stationary intruder (9.9 -> 0.1 dB after 60 s). v2 for ~26 
 - Post-hoc only: cross-spot embeddings better (B->A 0.55 vs 0.40; all embed configs >= 0.45 both directions vs MFCC
   0.43/0.40); threat AUC not better (A->B 0.78 vs 0.84). 2 spots, 1 day: needs a new spot/day + declared rule.
 - MFCC baseline 0.53 here vs card 0.49 (other random mixes): ~0.04 run-to-run spread from mixing alone.
+  Latency (`embeddings.py --bench`, laptop): 2 frames/window, median 14.6 ms, p95 17.9 ms (< 200 ms; not the issue).
 
 ## Phase 5c (2026-12-10): node classifier with the MEASURED confusion matrix
 - `--classifier measured` (run_all) replaces only `classifier.confusion` by `evaluation/measured_confusion.yaml`

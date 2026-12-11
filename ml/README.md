@@ -148,7 +148,8 @@ test it honestly, record a new spot/day and declare the cross-spot rule before s
 Re-run (cmd, needs `pip install tensorflow==2.22.0 tensorflow-hub`): `python embed_eval.py extract mfcc`,
 `python embed_eval.py extract embed` (~34k windows, long), `python embed_eval.py eval`; caches in
 `data/emb_cache/` and the YAMNet download in `models/tfhub_cache/` (both gitignored). `python embeddings.py --bench`
-= per-window latency.
+= per-window latency: on this laptop 2 YAMNet frames per 1 s window, median
+14.6 ms, p95 17.9 ms (resample + YAMNet, no classifier), well under the 200 ms budget: speed is not what ruled it out.
 
 ## Vibration (piezo): rule-based detector + simulation-trained classifier (Phase 5)
 
