@@ -1,0 +1,11 @@
+numpy>=1.24
+scipy>=1.10
+scikit-learn>=1.3
+joblib>=1.3
+matplotlib>=3.7
+soundfile>=0.12        # reads WAV files (falls back to scipy if missing)
+paho-mqtt>=2.0         # ml_node.py
+# optional
+emlearn>=0.20          # second C export (the built-in exporter works without it)
+xgboost                # train.py --compare
+sounddevice            # ml_node.py --mic (needs PortAudio)
