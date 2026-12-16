@@ -2,7 +2,8 @@
 rem SentryMesh live demo: broker, backend, dashboard, sim.serve, correlator, 3D viewer and the node_01 bridge,
 rem each in its own cmd window. Run from anywhere:
 rem   simulation\start_demo_live.bat              bridge --udp 5005 (real ESP32 over Wi-Fi, default)
-rem   simulation\start_demo_live.bat --fake       + fake_udp_node.py replaying device recordings (rehearsal, no ESP32)
+rem   simulation\start_demo_live.bat --fake       + fake_udp_node.py (rehearsal, no ESP32): loops background noise
+rem                                               takes; in its window press w/d/c/v (walk/dig/cut/vehicle), n = quiet
 rem   simulation\start_demo_live.bat --tcp        bridge --tcp 5005 (plan B; with --fake the fake node uses TCP too)
 rem   simulation\start_demo_live.bat --usb COM12  bridge --port COM12 (USB fallback; not with --fake)
 rem Needs: venv in the repo root, npm install done in frontend and simulation\viewer, viewer\.env.local with the token.
@@ -40,9 +41,9 @@ start "5 correlator" cmd /k "venv\Scripts\activate && cd simulation && python -m
 start "6 viewer" cmd /k "cd simulation\viewer && npm run dev"
 start "7 bridge node_01 (%BRIDGE%)" cmd /k "venv\Scripts\activate && cd ml && python live_mic_bridge.py %BRIDGE%"
 if "%FAKE%"=="1" (
-  rem give the bridge time to load the models; the first file is quiet room noise for its 3 s calibration
+  rem give the bridge time to load the models; background noise first (also for its 3 s calibration)
   timeout /t 10 /nobreak >nul
-  start "8 fake node (%MODE%)" cmd /k "venv\Scripts\activate && cd ml && python fake_udp_node.py real\R1\s1_A_noise_0m_01.wav real\R1\s1_A_walk_1m_01.wav real\R1\s1_A_noise_0m_02.wav real\R1\s1_A_dig_5m_01.wav --loop --port %LPORT% %FAKEOPT%"
+  start "8 fake node (%MODE%) - keys w d c v n" cmd /k "venv\Scripts\activate && cd ml && python fake_udp_node.py --port %LPORT% %FAKEOPT%"
 )
 timeout /t 8 /nobreak >nul
 start "" http://localhost:5174

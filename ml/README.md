@@ -147,6 +147,20 @@ node's own timing on Windows gives ~6 ms "jitter" on localhost. With no loss, `-
 output as `--wav` on the same file. Unit tests: `python -m pytest -q test_udp_source.py test_tcp_source.py`.
 Rehearse the whole demo without the ESP32: `simulation\start_demo_live.bat --fake` (or `--tcp --fake`).
 
+**Fake node keys (demo).** With no files, `python fake_udp_node.py` loops the background takes of one session
+(`real\R1\*_noise_*.wav`; `--session R4` etc.), so node_01 stays quiet (checked: 0 alerts over all three R1 noise
+takes). In its window press **w** walk, **d** dig, **c** cut, **v** vehicle: it plays ONE take of that class from the
+same session (rotating through the takes, ~33 s each), prints what is playing, then returns to background; **n**
+returns to background at once. `--script "40:d,120:n"` presses keys at stream times (s). Files on the command line
+replace the background playlist (played once, or `--loop`), as before; loss/jitter/pause/`--tcp` work in both modes.
+Checked with the bridge (`--udp --no-mqtt`, 0.5% loss): background 35 s quiet, `d` -> Digging alerts within ~6 s,
+`n` -> alerts stop, `c` -> Climbing/Cutting alerts for the take, then quiet again.
+
+**node_01 incidents are sensors-only (UNVERIFIED).** On the map node_01 (s = 26.3 m) lies inside cam_gate's 15 m
+circle (5.3 m from its centre), but cam_gate is a SIMULATED camera: it only "sees" simulated events, and the bridge
+always sends `verified=false`. So an incident from node_01 alone is shown as "unverified (sensors only)"; it becomes
+verified only if a simulated event inside a camera zone adds a verified alert to the same incident.
+
 **10-minute bench test:** `simulation/LIVE_TEST.md`, section "Wi-Fi node". **USB fallback:** flash
 `firmware/sensor_stream/sensor_stream.ino`, plug in USB, `python live_mic_bridge.py --port COM12`.
 

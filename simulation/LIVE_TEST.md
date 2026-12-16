@@ -5,6 +5,12 @@ its alerts AND telemetry reach the correlator, it combines with sim nodes into o
 create false alarms on its own. node_01 is at s = 26.3 m on the DJ Hostel fence, between sim_02 (13.1 m) and
 sim_03 (39.4 m) (`config.yaml` `world.real_nodes`).
 
+node_01 incidents are **sensors-only (UNVERIFIED)**: node_01 lies inside cam_gate's 15 m circle on the map, but the
+camera is simulated and only sees simulated events, and the bridge sends `verified=false`. Expect "unverified
+(sensors only)" for node_01-only incidents; that is not a fault. Rehearsal without the ESP32:
+`simulation\start_demo_live.bat --fake`; the fake node plays background noise only, until you press w/d/c/v in its
+window (one walk/dig/cut/vehicle take, then background; n = background now).
+
 ## Setup (one cmd window each, from the repo root `C:\Users\mbara\Desktop\projects\SentryMesh`)
 Python windows first run `venv\Scripts\activate`. Close the Arduino Serial Monitor (it holds the COM port).
 

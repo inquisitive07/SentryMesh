@@ -10,7 +10,8 @@
   (tuned on 1-20, final eval 201-250; v3 chosen as the live config from that table) | Phase 5d (YAMNet embeddings
   for the mic model): done 2026-12-11, result KEEP MFCC (rule declared before the run) | Wi-Fi node (UDP/TCP stream,
   laptop stays gateway; + follow-ups: broadcast/discovery, TCP plan B, live demo .bat, HARDWARE_DAY.md): done
-  2026-12-11 in software (fake node + tests); firmware not compiled, hardware bench test pending
+  2026-12-11 in software (fake node + tests); firmware not compiled, hardware bench test pending | Demo fix (fake
+  node quiet by default + keys): done 2026-12-16
 
 ## How to run (current)
 From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simulation\requirements.txt` (once).
@@ -21,13 +22,15 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
   `compare_classifier [--v3]`): usage in their docstrings and in `tuning_v2.md` / `tuning_v3.md`.
 - Bridge (ml/, cmd): `python live_mic_bridge.py --port COM12 [--legacy] [--no-piezo-model]`; no ESP32:
   `python live_mic_bridge.py --wav real\R1\s1_A_dig_5m_01.wav --no-mqtt`; Wi-Fi: `python live_mic_bridge.py --udp 5005`
-  (or `--tcp 5005`, `[--node-ip X]`), fake node: `python fake_udp_node.py real\R1\s1_A_noise_0m_01.wav
-  real\R1\s1_A_dig_5m_01.wav [--tcp] [--loss 0.02] [--pause-at 26 --pause-for 7] [--from-ip 127.0.0.2]`;
+  (or `--tcp 5005`, `[--node-ip X]`), fake node: `python fake_udp_node.py [--session R1] [--script "40:d,120:n"]`
+  (background noise loop; keys w/d/c/v/n) or `python fake_udp_node.py FILE.wav ... [--loop]` (old file mode); both
+  `[--tcp] [--loss 0.02] [--pause-at 26 --pause-for 7] [--from-ip 127.0.0.2]`;
   tests: `python -m pytest -q test_bridge_piezo.py test_udp_source.py test_tcp_source.py` (6 + 12 + 6)
 - Live test with the real node: `LIVE_TEST.md`; then `python -m correlator.live_summary runs\live_<timestamp>`
 - Offline backup view: `python -m evaluation.replay_view runs\<run>` -> `<run>\replay.html` (`#t=60&play`)
 - Sites: `python -m sim.sites --list`; `python -m sim.sites <lat> <lon>` -> which site the point is in
-- Live demo with node_01: `simulation\start_demo_live.bat [--fake] [--tcp] [--usb COMx]` (7 windows + fake node);
+- Live demo with node_01: `simulation\start_demo_live.bat [--fake] [--tcp] [--usb COMx]` (7 windows + fake node;
+  fake node window: w walk, d dig, c cut, v vehicle = one take then background, n = background now);
   hardware checklist: `HARDWARE_DAY.md` (repo root)
 - Demo: `simulation\start_demo.bat` (6 windows) or by hand, see README "Demo run order":
   `amqtt -c simulation\amqtt.yaml` | backend | dashboard | `python -m sim.serve` | `python -m correlator.run` |
@@ -43,6 +46,7 @@ From the repo root, in cmd: `venv\Scripts\activate`, then `pip install -r simula
 - `amqtt.yaml`: demo broker, TCP 1883 + websocket 9001 (un-ignored in `simulation/.gitignore`; root ignores amqtt.yaml)
 - `start_demo.bat`: opens broker, backend, dashboard, sim.serve, correlator, viewer in separate cmd windows;
   `start_demo_live.bat`: same + node_01 bridge (`--udp 5005` default, `--tcp`, `--usb COMx`), `--fake` adds fake_udp_node
+  (no files: background loop + keys)
 - `sim/`: geo (GeoFrame, sites, `site_at`), world (perimeter, gate, nodes, cameras), sites (CLI), events, signal
   (+ NonUniformWeather), node (Classifier, AlertGate, telemetry), publisher, engine (Simulation, `deep_merge`),
   run (batch CLI + RunLog), serve (live service: idle nodes, control/layout/state/truth topics)
@@ -127,6 +131,15 @@ Tuning storm FA/h 2.92 -> 0.43; the 60 s median absorbs a stationary intruder. v
 - E2E checked (fake node, amqtt): TCP with 2% node-side drops + pause (same offline/online/alerts as UDP); UDP with a
   2nd sender from 127.0.0.2 (ignored all run). `start_demo_live.bat` argument parsing checked; full launch not run here.
 
+## Demo fix (2026-12-16): fake node quiet by default, events on keys
+- Why: the old `--fake` loop replayed dig takes, so node_01 raised incidents (e.g. digging 90% at s=26 m) in the middle
+  of unrelated sim scenarios. Now: no files -> loop the session's `*_noise_*` takes (R1 default); keys (msvcrt; stdin
+  lines elsewhere) play one take of the class (rotating), then background. Files given -> old behaviour.
+- Checked (bridge `--udp --no-mqtt`, 0.5% loss, `--script "35:d,50:n,55:c"`): background quiet (all windows
+  Normal/Noise, 0 alerts; noise_03 also 0 alerts via `--wav`), dig/cut alerts only while their take plays.
+- node_01 lies INSIDE cam_gate's 15 m circle (5.3 m from centre), not outside; its incidents are UNVERIFIED because
+  the camera is simulated (sees only sim events) and the bridge sends verified=false. Documented (ml/README,
+  LIVE_TEST.md); config.yaml unchanged (asked).
 ## Phase 5d (2026-12-11): YAMNet embeddings vs MFCC: KEEP MFCC (record: ml/README, `outputs/real/embeddings.md`)
 - Declared rule: embed+LR beats MFCC+HGB by >= +0.05 LORO smooth3 win acc AND A->B not worse. Got +0.001 (0.527 vs
   0.526), A->B 0.455 vs 0.429 -> keep MFCC. Post-hoc only: cross-spot better (B->A 0.55 vs 0.40), threat AUC not;
