@@ -1,0 +1,9 @@
+ml/data/synthetic/
+ml/data/processed/
+ml/models/*
+!ml/models/.gitkeep
+ml/evaluation/*
+!ml/evaluation/.gitkeep
+ml/data/raw/*/*
+!ml/data/raw/*/.gitkeep
+__pycache__/
