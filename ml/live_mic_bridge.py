@@ -11,7 +11,7 @@ at 4 kHz over USB. This script:
   7. every 0.5 s publishes telemetry on sentrymesh/<node>/telemetry in the simulator nodes' format (for the
      correlator; the backend ignores it): {"node_id","timestamp","vib_level","aud_level","noise_floor",
      "top_class","top_conf"}. Levels in dB: aud_level = mic RMS in dBFS; noise_floor = the mic's quiet RMS from the
-     3 s calibration (dBFS); vib_level = piezo RMS in dB over the piezo's own calibrated quiet RMS, added to the
+     calibration (dBFS; 16); vib_level = piezo RMS in dB over the piezo's own calibrated quiet RMS, added to the
      same floor (so each channel's excess over noise_floor is its rise above its own quiet level). top_class/top_conf
      = this window's class; quiet windows (no model run) send normal_noise with top_conf null, like an idle sim node.
      --no-telemetry turns this off.
@@ -42,6 +42,23 @@ at 4 kHz over USB. This script:
      Only one node is used: the first sender (or --node-ip); other senders are ignored and reported.
  13. --tcp PORT: same packets over a TCP connection from the ESP32 (plan B if UDP loses > 1% on the bench test);
      same gap/offline handling (udp_link.TcpSource).
+ 14. --quiet-factor F: a window is "quiet" (no model run, Normal/Noise) below F x the calibrated loudness. Lower =
+     more windows reach the mic model (table: ml/README). Default from the preset (16).
+ 15. Footstep rule (vibration_detector.FootstepRule, NOT field-validated; --no-footstep-rule turns it off): 3-10
+     separate piezo impacts over the last 3 s at a step period of 0.3-1.1 s -> alert class walk_run with
+     "source": "vibration", confidence = threat = rule strength (0.5-1.0), verified=false. Works when the mic is
+     quiet. Shares the walk_run cooldown with the mic; a mic alert in the same window wins. Mic alerts carry
+     "source": "mic". The backend ignores "source".
+ 16. Presets. LIVE (automatic for --port/--udp/--tcp, or --live): quiet gate 1.5x, calibration 10 s, baselines =
+     20th percentile of the calibration windows' RMS (mic and piezo), so moving during part of the start-up does not
+     inflate them. REPLAY (--wav, evaluation): quiet gate 2.0x, calibration 3 s, median (= the behaviour before).
+     --quiet-factor / --calib-s / --calib-pct override single values. The calibrated values are printed, plus
+     warnings: piezo baseline high (still sensor: ~2-6 counts), piezo off-centre (mid far from ~1950), mic baseline
+     high, or a large spread over the calibration (movement / noise).
+ 17. Recalibrate without restarting: press r in the bridge window, or publish "recalibrate" to
+     sentrymesh/<node>/control (MQTT). The next --calib-s seconds become the new calibration.
+ 18. --diag: each line also shows mic dBFS, piezo ratio over its baseline, impulse count, piezo mid level and the
+     footstep rule's impacts in the last 3 s, so "why is nothing detected" can be read off live.
 
 Run (broker + backend + dashboard running, Serial Monitor CLOSED):
     python live_mic_bridge.py --port COM12
@@ -71,14 +88,72 @@ from config import FS, HOP, ROOT, WIN
 from features import acoustic_features, vibration_features
 from predict_audio import LABELS, load_models
 from udp_link import TcpSource, UdpSource
-from vibration_detector import VibrationDetector
+from vibration_detector import (ENERGY_X, IMPULSE_MIN, IMPULSE_SIGMA, NOMINAL_MID, FootstepRule,
+                                VibrationDetector)
 
 HEADER = b"\xa5\x5a"
 BLOCK = 200
 PACKET = 2 + BLOCK * 4
 FIRMWARE = "mic-bridge-0.2"
 NOISE = "normal_noise"
+WALK = "walk_run"
 EPS = 1e-6          # RMS floor (normalised ADC units) so a silent channel gives a finite dB level
+
+
+# Presets (16). LIVE values chosen for the observed live problem (baseline inflated by start-up movement, walking only
+# 1.2-1.5x); REPLAY = the behaviour all recorded/evaluated numbers were made with.
+PRESETS = {"live": dict(quiet_factor=1.5, calib_s=10.0, calib_pct=20.0),
+           "replay": dict(quiet_factor=2.0, calib_s=3.0, calib_pct=50.0)}
+# Calibration warnings (thresholds set by hand, to be checked on the hardware):
+PIEZO_BASE_HIGH = 15.0       # counts: a still piezo reads ~2-6 counts RMS (ADC noise); recordings with handling 20-340
+PIEZO_MID_WARN = 200.0       # counts from NOMINAL_MID (~1950, buffered 1.65 V reference); the detector's fault = 300
+MIC_BASE_HIGH_DBFS = -18.0   # quiet-room mic floor above this = loud room or movement (recordings: -28..-11 dBFS,
+                             # the loud ones are playback-noise takes)
+CALIB_SPREAD_X = 3.0         # 80th / 20th percentile of the calibration windows' RMS: above = it was not quiet
+
+
+def calib_windows(calib_s):
+    """Number of 1 s windows (0.5 s hop) in calib_s seconds of stream; 3 s -> 5 (the old calibration)."""
+    return max(1, int(round((calib_s - WIN / FS) / (HOP / FS))) + 1)
+
+
+def calibration_warnings(mic_rms, piezo_rms_counts, mic_base, det):
+    """Hints printed after a calibration. mic_rms: normalised window RMS; piezo_rms_counts: window RMS in counts."""
+    out = []
+    if det.base_rms > PIEZO_BASE_HIGH:
+        out.append(f"piezo baseline high ({det.base_rms:.1f} counts; a still sensor gives ~2-6): keep the box still "
+                   f"and press r")
+    if abs(det.base_mid - NOMINAL_MID) > PIEZO_MID_WARN:
+        out.append(f"piezo off-centre (mid {det.base_mid:.0f} counts, expected ~{NOMINAL_MID:.0f}): check wiring "
+                   f"(piezo, 1.65 V reference, GPIO5)")
+    if db(mic_base) > MIC_BASE_HIGH_DBFS:
+        out.append(f"mic baseline high ({db(mic_base):.1f} dBFS): quiet the room, keep still and press r")
+    for name, v in (("mic", mic_rms), ("piezo", piezo_rms_counts)):
+        lo, hi = np.percentile(v, [20, 80])
+        if lo > 0 and hi / lo > CALIB_SPREAD_X:
+            out.append(f"{name} level varied {hi / lo:.0f}x during calibration (movement or noise): press r when "
+                       f"still")
+    return out
+
+
+class Keys:
+    """Single key presses in the console window (Windows msvcrt); no-op elsewhere."""
+    def __init__(self):
+        try:
+            import msvcrt
+            self.m = msvcrt
+        except ImportError:
+            self.m = None
+
+    def poll(self):
+        out = []
+        while self.m and self.m.kbhit():
+            ch = self.m.getwch()
+            if ch in ("\x00", "\xe0"):
+                self.m.getwch()
+                continue
+            out.append(ch.lower())
+        return out
 
 
 def db(x):
@@ -109,6 +184,14 @@ def threat_score(proba, classes):
     return float(1.0 - proba[classes.index(NOISE)]) if NOISE in classes else None
 
 
+def footstep_alert(node, step, pz):
+    """Alert from the piezo footstep rule (not the mic): walk_run, confidence = threat = rule strength."""
+    return {"node_id": node, "timestamp": datetime.now(timezone.utc).isoformat(), "class": WALK,
+            "confidence": step["strength"], "verified": False, "source": "vibration", "threat": step["strength"],
+            "vibration": pz["level"], "vib_class": pz["vib_class"], "vib_conf": pz["vib_conf"],
+            "steps": step["steps"], "step_rate_hz": step["rate_hz"]}
+
+
 def piezo_fields(pz):
     return {"vibration": pz["level"], "piezo_health": pz["health"], "vib_class": pz["vib_class"],
             "vib_conf": pz["vib_conf"]}
@@ -137,8 +220,8 @@ class PiezoAnalyzer:
             b = joblib.load(model_path)
             self.model, self.classes = b["model"], b["classes"]
 
-    def calibrate(self, windows):
-        self.det.calibrate([np.asarray(w, dtype=np.float32) for w in windows])
+    def calibrate(self, windows, pct=50.0):
+        self.det.calibrate([np.asarray(w, dtype=np.float32) for w in windows], pct)
 
     def update(self, w):
         w = np.asarray(w, dtype=np.float32)
@@ -178,7 +261,7 @@ class SerialSource:
 
 class WavSource:
     """Replays an audio file in real time, shaped like the ESP32 stream (for testing without hardware)."""
-    def __init__(self, path, realtime=True):
+    def __init__(self, path, realtime=True, lead_s=3.0):
         import soundfile as sf
         from scipy.signal import resample_poly
         rng = np.random.default_rng(0)
@@ -191,7 +274,8 @@ class WavSource:
             a, sr = sf.read(path, dtype="float32", always_2d=True)
             a = resample_poly(a.mean(1), FS, sr)
             self.raw = np.clip(1900 + a / (np.max(np.abs(a)) + 1e-9) * 1500, 0, 4095)
-            self.raw = np.concatenate([np.full(3 * FS, 1900.0) + rng.normal(0, 20, 3 * FS), self.raw])
+            n = int(lead_s * FS)                                           # quiet lead-in for the calibration
+            self.raw = np.concatenate([np.full(n, 1900.0) + rng.normal(0, 20, n), self.raw])
             self.piezo = np.round(1950.0 + rng.normal(0, 4, len(self.raw))).astype(np.float32)  # quiet piezo
             self.device = False
         self.pos, self.realtime = 0, realtime
@@ -218,13 +302,29 @@ class Publisher:
         self.tel_topic = f"sentrymesh/{node}/telemetry"
         self.status_topic = f"sentrymesh/{node}/status"
         self.hb_topic = f"sentrymesh/{node}/heartbeat"
+        self.control_topic = f"sentrymesh/{node}/control"     # payload "recalibrate" (or {"cmd": "recalibrate"})
+        self.recalibrate = threading.Event()
         self.c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         self.c.will_set(self.status_topic, "offline", qos=1, retain=True)
-        self.c.on_connect = lambda c, u, f, rc, p=None: c.publish(self.status_topic, "online", qos=1, retain=True)
+        self.c.on_connect = self._on_connect
+        self.c.on_message = self._on_message
         self.c.connect(host, port)
         self.c.loop_start()
         self.stop = threading.Event()
         threading.Thread(target=self._heartbeat, daemon=True).start()
+
+    def _on_connect(self, c, u, f, rc, p=None):
+        c.publish(self.status_topic, "online", qos=1, retain=True)
+        c.subscribe(self.control_topic, qos=1)
+
+    def _on_message(self, c, u, msg):
+        try:
+            text = msg.payload.decode("utf-8", "replace").strip()
+            cmd = json.loads(text).get("cmd") if text.startswith("{") else text
+        except (ValueError, AttributeError):
+            return
+        if str(cmd).lower() == "recalibrate":
+            self.recalibrate.set()
 
     def _heartbeat(self):
         while not self.stop.is_set():
@@ -279,7 +379,16 @@ def main():
     p.add_argument("--conf", type=float, default=0.5, help="minimum confidence for an alert (default 0.5)")
     p.add_argument("--consecutive", type=int, default=2, help="windows in a row needed for an alert")
     p.add_argument("--cooldown", type=float, default=3.0, help="seconds before the same class can alert again")
-    p.add_argument("--quiet-factor", type=float, default=2.0, help="window is 'quiet' below this x baseline loudness")
+    p.add_argument("--live", action="store_true",
+                   help="LIVE preset (automatic for --port/--udp/--tcp): quiet 1.5x, 10 s calibration, 20th percentile")
+    p.add_argument("--quiet-factor", type=float,
+                   help="window is 'quiet' below this x baseline loudness (preset: live 1.5, replay 2.0)")
+    p.add_argument("--calib-s", type=float, help="calibration length in s (preset: live 10, replay 3)")
+    p.add_argument("--calib-pct", type=float, help="baseline percentile of the calibration windows (live 20, replay 50)")
+    p.add_argument("--diag", action="store_true",
+                   help="per window also print mic dBFS, piezo ratio, impulses, piezo mid, footstep impacts")
+    p.add_argument("--no-footstep-rule", action="store_true",
+                   help="turn off the piezo footstep rule (walk_run alerts from vibration impacts; not field-validated)")
     p.add_argument("--record", help="save raw mic+piezo to <name>.wav (2 channels, 4 kHz) for future training")
     p.add_argument("--small", action="store_true", help="use only the small model")
     p.add_argument("--robust", action="store_true", help="use only the robust model")
@@ -289,6 +398,13 @@ def main():
     a = p.parse_args()
     if sum(x is not None for x in (a.port, a.wav, a.udp, a.tcp)) != 1:
         p.error("give one of --port COM12 (ESP32 over USB), --udp 5005 / --tcp 5005 (ESP32 over Wi-Fi) or --wav file")
+    preset = "live" if (a.live or a.wav is None) else "replay"
+    for k, v in PRESETS[preset].items():
+        if getattr(a, k) is None:
+            setattr(a, k, v)
+    n_calib = calib_windows(a.calib_s)
+    print(f"Preset {preset.upper()}: quiet gate {a.quiet_factor:g}x, calibration {a.calib_s:g} s ({n_calib} windows, "
+          f"baseline = {a.calib_pct:g}th percentile)")
 
     bundle = load_models(SimpleNamespace(small=a.small, robust=a.robust, legacy=a.legacy))
     classes = bundle["classes"]
@@ -298,6 +414,9 @@ def main():
     piezo_an = PiezoAnalyzer(None if a.no_piezo_model else ROOT / "models" / "piezo_sim.joblib")
     print("Piezo: rule-based vibration detector" + (" + simulation-trained piezo classifier (not field-validated)"
                                                     if piezo_an.model is not None else " only (no piezo model)"))
+    footsteps = None if a.no_footstep_rule else FootstepRule(FS)
+    print("Footstep rule: " + ("OFF" if footsteps is None else "on (piezo impacts at a walking rate -> walk_run; "
+                                                               "NOT field-validated)"))
     if a.udp is not None or a.tcp is not None:
         kind = "UDP" if a.udp is not None else "TCP"
         src = (UdpSource if kind == "UDP" else TcpSource)(a.udp if kind == "UDP" else a.tcp, offline_after=a.offline_after,
@@ -305,7 +424,7 @@ def main():
         print(f"Listening for the ESP32 on {kind} port {src.port}" + (f" (node {a.node_ip} only)" if a.node_ip else "")
               + f"; status offline after {a.offline_after:g} s without packets")
     else:
-        src = SerialSource(a.port) if a.port else WavSource(a.wav)
+        src = SerialSource(a.port) if a.port else WavSource(a.wav, lead_s=a.calib_s)
     udp = src if (a.udp is not None or a.tcp is not None) else None   # the Wi-Fi link (UDP or TCP)
     pub = None if a.no_mqtt else Publisher(a.host, a.mqtt_port, a.node,
                                            ip=f"{kind.lower()}:{src.port}" if udp else "usb-serial")
@@ -330,7 +449,9 @@ def main():
     piezo_base, piezo_calib, piezo_wins = None, [], []
     run_cls, run_len = None, 0
     last_alert = {}
-    print("Calibrating: stay quiet for 3 seconds...")
+    keys = Keys()
+    print(f"Calibrating: keep the box still and quiet for {a.calib_s:g} s... (later: press r, or publish "
+          f"'recalibrate' to sentrymesh/{a.node}/control, to recalibrate)")
     try:
         while True:
             mic, piezo = src.read()
@@ -340,6 +461,8 @@ def main():
                 if udp.take_gap():         # samples missing: drop every window that would span the gap
                     mic_buf.clear(); piezo_buf.clear(); since_last = 0
                     smoother.reset(); run_cls, run_len = None, 0
+                    if footsteps:
+                        footsteps.reset()
                     st = udp.stats.summary()
                     print(f"{datetime.now().strftime('%H:%M:%S')}  LINK GAP: window dropped (lost {st['lost']} "
                           f"packets so far, {st['restarts']} node restarts)")
@@ -354,20 +477,43 @@ def main():
             x, rms = window_rms(np.array(mic_buf, dtype=np.float32))
             pw = np.array(piezo_buf, dtype=np.float32)
             _, prms = window_rms(pw)
+            if "r" in keys.poll() or (pub and pub.recalibrate.is_set()):
+                if pub:
+                    pub.recalibrate.clear()
+                baseline, calib, piezo_calib, piezo_wins = None, [], [], []
+                smoother.reset(); run_cls, run_len = None, 0
+                if footsteps:
+                    footsteps.reset()
+                print(f"{datetime.now().strftime('%H:%M:%S')}  RECALIBRATING: keep the box still and quiet for "
+                      f"{a.calib_s:g} s...")
             if baseline is None:
                 calib.append(rms)
                 piezo_calib.append(prms)
                 piezo_wins.append(pw)
-                if len(calib) >= 5:
-                    baseline = float(np.median(calib))
-                    piezo_base = float(np.median(piezo_calib))
-                    piezo_an.calibrate(piezo_wins)
-                    print(f"Baseline loudness {baseline:.4f} (noise floor {db(baseline):.1f} dBFS), "
-                          f"piezo {piezo_base:.4f} (detector base {piezo_an.det.base_rms:.1f} counts, mid "
-                          f"{piezo_an.det.base_mid:.0f}). Listening... (Ctrl+C to stop)\n")
+                if len(calib) >= n_calib:
+                    baseline = float(np.percentile(calib, a.calib_pct))
+                    piezo_base = float(np.percentile(piezo_calib, a.calib_pct))
+                    piezo_an.calibrate(piezo_wins, a.calib_pct)
+                    d = piezo_an.det
+                    print(f"Calibrated ({len(calib)} windows, {a.calib_pct:g}th pct): mic baseline {baseline:.4f} "
+                          f"({db(baseline):.1f} dBFS; windows {db(min(calib)):.1f}..{db(max(calib)):.1f} dBFS; "
+                          f"'sound' above {a.quiet_factor:g}x = {db(a.quiet_factor * baseline):.1f} dBFS)")
+                    print(f"            piezo baseline {d.base_rms:.1f} counts RMS (windows "
+                          f"{min(piezo_calib) * 2048:.1f}..{max(piezo_calib) * 2048:.1f}), mid {d.base_mid:.0f}; "
+                          f"vibration >= {ENERGY_X:g}x = {ENERGY_X * d.base_rms:.0f} counts RMS or an impulse "
+                          f"> {max(IMPULSE_SIGMA * d.base_rms, IMPULSE_MIN):.0f} counts")
+                    for w in calibration_warnings(calib, [x * 2048 for x in piezo_calib], baseline, d):
+                        print(f"  WARNING: {w}")
+                    print("Listening... (r = recalibrate, Ctrl+C = stop)\n")
                 continue
 
             pz = piezo_an.update(pw)
+            step = None
+            if footsteps:
+                if pz["health"] == "ok":
+                    step = footsteps.update(pw[-HOP:], piezo_an.det)    # the HOP new samples of this window
+                else:
+                    footsteps.reset()
             if pub:
                 pub.set_piezo_health(pz["health"])
 
@@ -405,14 +551,27 @@ def main():
             if link:
                 jit = "--" if link["jitter_ms"] is None else f"{link['jitter_ms']:.0f}"
                 line += f"  link loss {link['loss_pct']:.1f}% jit {jit}ms"
+            if a.diag:
+                line += (f"  [diag mic {db(rms):.1f} dBFS | piezo {pz['ratio']:.1f}x imp {pz['impulses']} "
+                         f"mid {float(np.median(pw)):.0f}" + (f" impacts3s {len(footsteps.onsets)}" if footsteps else "")
+                         + "]")
+            if step:
+                line += f"  steps {step['steps']} @{step['rate_hz']:.1f}/s"
             fire = run_len >= a.consecutive and time.time() - last_alert.get(cls, 0) > a.cooldown
+            packet = None
             if fire:
                 last_alert[cls] = time.time()
                 packet = {"node_id": a.node, "timestamp": datetime.now(timezone.utc).isoformat(),
-                          "class": cls, "confidence": round(conf, 2), "verified": False,
+                          "class": cls, "confidence": round(conf, 2), "verified": False, "source": "mic",
                           "vibration": pz["level"], "vib_class": pz["vib_class"], "vib_conf": pz["vib_conf"],
                           "threat": None if threat is None else round(threat, 2)}
-                line += "   >>> ALERT" + (" sent to dashboard" if pub else " (not sent: --no-mqtt)")
+                line += "   >>> ALERT"
+            elif step and time.time() - last_alert.get(WALK, 0) > a.cooldown:
+                last_alert[WALK] = time.time()
+                packet = footstep_alert(a.node, step, pz)
+                line += f"   >>> ALERT Walk/Run (footsteps, vibration {step['strength']:.0%})"
+            if packet:
+                line += " sent to dashboard" if pub else " (not sent: --no-mqtt)"
                 if pub:
                     pub.alert(packet)
             print(line)

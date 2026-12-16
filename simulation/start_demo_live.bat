@@ -29,6 +29,10 @@ if "%MODE%"=="tcp" set "BRIDGE=--tcp %LPORT%"
 if "%MODE%"=="usb" set "BRIDGE=--port %COM%"
 set "FAKEOPT="
 if "%MODE%"=="tcp" set "FAKEOPT=--tcp"
+rem fake node: the recordings' piezo was not ground-coupled and the noise takes hold handling knocks that the
+rem piezo footstep rule reads as steps (R1 noise_02 at ~19 s), so the rule is off when replaying them
+set "BRIDGEOPT="
+if "%FAKE%"=="1" set "BRIDGEOPT=--no-footstep-rule"
 
 cd /d "%~dp0.."
 start "1 broker (1883 + ws 9001)" cmd /k "venv\Scripts\activate && amqtt -c simulation\amqtt.yaml"
@@ -39,7 +43,7 @@ start "4 sim.serve" cmd /k "venv\Scripts\activate && cd simulation && python -m 
 timeout /t 2 /nobreak >nul
 start "5 correlator" cmd /k "venv\Scripts\activate && cd simulation && python -m correlator.run"
 start "6 viewer" cmd /k "cd simulation\viewer && npm run dev"
-start "7 bridge node_01 (%BRIDGE%)" cmd /k "venv\Scripts\activate && cd ml && python live_mic_bridge.py %BRIDGE%"
+start "7 bridge node_01 (%BRIDGE%)" cmd /k "venv\Scripts\activate && cd ml && python live_mic_bridge.py %BRIDGE% %BRIDGEOPT%"
 if "%FAKE%"=="1" (
   rem give the bridge time to load the models; background noise first (also for its 3 s calibration)
   timeout /t 10 /nobreak >nul

@@ -66,7 +66,8 @@ Accuracy is about 80% per whole recording (window probabilities averaged). The l
 python live_mic_bridge.py --port COM12
 ```
 
-It calibrates for 3 s (stay quiet), then classifies the mic every 0.5 s. When the same intrusion class appears on 2 windows in a row with ≥ 50% confidence, it sends an alert (`verified: false`, no CCTV yet) to the backend, and the dashboard shows it live. Node `node_01` appears online with heartbeats.
+It calibrates (keep the box still and quiet: 10 s live, 3 s for `--wav` replays; see "Getting live detection
+working" below), then classifies the mic every 0.5 s. When the same intrusion class appears on 2 windows in a row with ≥ 50% confidence, it sends an alert (`verified: false`, no CCTV yet) to the backend, and the dashboard shows it live. Node `node_01` appears online with heartbeats.
 
 Options: `--no-mqtt` (print only), `--conf 0.6` (stricter), `--legacy` (old ESC-50 ensemble instead of the device model), `--small` / `--robust` (one old model only), `--no-piezo-model` (vibration detector only), `--record session1` (also saves raw mic + piezo to `session1.wav` for future training), `--wav file.wav` (test without the ESP32: a 2-channel 4 kHz device recording such as `real/R1/s1_A_dig_5m_01.wav` is replayed as raw mic + piezo; any other file as mic only with a quiet simulated piezo), `--no-telemetry`.
 
@@ -75,6 +76,37 @@ What the bridge sends (Phase 5): the alert keeps the backend's format and adds `
 `piezo_health`, `vib_class`, `vib_conf`; every heartbeat carries `piezo_health` (sent at once when it changes).
 The **mic model alone** decides the alert class and confidence; the piezo outputs are reported next to it.
 Console: `HH:MM:SS  loud 3.5x  sound  THREAT  97%  mic Digging 98%  vib vibration Digging 40%`.
+
+### Getting live detection working (calibration, presets, `r`, `--diag`)
+Seen live: after start-up, walking/stamping gave only `loud 1.2-1.5x` and `vib none` on every window, while the same
+box had given `vib strong` for walking before. Likely causes: movement during the old 3 s calibration (baselines
+too high), the box on a table (no ground coupling), a loose piezo. What the bridge does now:
+- **Presets.** LIVE (automatic for `--port`, `--udp`, `--tcp`; `--live` forces it for a `--wav` rehearsal): quiet
+  gate **1.5x**, calibration **10 s**, baselines = **20th percentile** of the calibration windows' RMS (mic and
+  piezo), so a few seconds of movement do not inflate them. REPLAY (`--wav`, evaluation): 2.0x, 3 s, median: the
+  behaviour all recorded/evaluated numbers were made with. Override single values with `--quiet-factor`,
+  `--calib-s`, `--calib-pct`. (Loss-free `--udp` now equals `--wav --live`, not plain `--wav`.)
+- **Printed calibration:** mic baseline (dBFS, range over the windows, the "sound" threshold), piezo baseline
+  (counts RMS, range), piezo mid, the vibration and impulse thresholds in counts.
+- **Warnings** (thresholds set by hand, to check on the hardware): piezo baseline > 15 counts (a still sensor gives
+  ~2-6) -> "piezo baseline high: keep the box still and press r"; piezo mid > 200 counts from ~1950 -> "piezo
+  off-centre: check wiring"; mic baseline > -18 dBFS -> "mic baseline high"; 80th/20th percentile spread of either
+  channel > 3x -> "level varied ... during calibration: press r when still".
+- **Recalibrate without restarting:** press **r** in the bridge window, or publish `recalibrate` (or
+  `{"cmd": "recalibrate"}`) to `sentrymesh/<node>/control`, e.g.
+  `python -c "import paho.mqtt.publish as p; p.single('sentrymesh/node_01/control','recalibrate',hostname='localhost')"`.
+- **`--diag`:** each line also shows `[diag mic -40.1 dBFS | piezo 5.3x imp 2 mid 1950 impacts3s 4]` (mic level,
+  piezo RMS over its baseline, impulses in the window, piezo mid, footstep-rule impacts in the last 3 s), even
+  when nothing is detected. Piezo ratio ~1.0x and imp 0 while stamping next to the box = the piezo does not feel
+  it (on a table / loose): put the box on the ground, press the piezo on firmly, then press r.
+
+Checked (synthetic device files replayed with `--wav --live --diag`, `test_calibration.py`): 6 s of handling inside
+the 10 s calibration -> 20th percentile piezo baseline 4.0 counts and footsteps (impacts of 150 counts) alerted 3x;
+the median (`--calib-pct 50`) gave 71.8 counts and 0 alerts, which is the failure seen live. Both printed the
+"varied" warnings. Piezo noise 30 counts -> "piezo baseline high"; mid 1700 -> "piezo off-centre". `recalibrate`
+over MQTT (test broker) restarted the calibration. Fake node background (R1 noise) via `--udp` with the LIVE
+preset: 0 mic alerts in 100 s (112 sound windows, all but 2 Normal/Noise), 1 footstep-rule alert (handling knock
+in noise_02; the `--fake` demo runs with `--no-footstep-rule`).
 
 ## Live over Wi-Fi: ESP32 on a power bank (UDP, or TCP as plan B)
 
@@ -132,8 +164,8 @@ score and MQTT). The USB firmware and `--port COMx` stay the fallback. Step-by-s
 4. **Arduino IDE:** Board **ESP32S3 Dev Module** (esp32 core 3.x), USB CDC On Boot **Enabled**, open
    `sensor_stream_wifi.ino`, Upload. Serial Monitor at 115200: `Wi-Fi up, IP ..., mode UDP broadcast ...`, then
    `Bridge found at <laptop>: sending unicast` once the bridge runs. Then power it from the power bank.
-5. **Run:** broker, backend, dashboard as usual, then `python live_mic_bridge.py --udp 5005` (stay quiet 3 s for
-   the calibration, as with USB). Whole demo in one go: `simulation\start_demo_live.bat` (see `HARDWARE_DAY.md`).
+5. **Run:** broker, backend, dashboard as usual, then `python live_mic_bridge.py --udp 5005` (keep still and quiet 10 s
+   for the calibration, as with USB; `r` recalibrates). Whole demo in one go: `simulation\start_demo_live.bat` (see `HARDWARE_DAY.md`).
 
 Test without hardware (two cmd windows in `ml\`):
 ```bat
@@ -252,7 +284,62 @@ Re-run (cmd, needs `pip install -r requirements-embeddings.txt`): `python embed_
    - **Field validation pending:** in the recording session the piezo was not ground-coupled (held against the
      playback phone); on those windows it scores 0.21, which is not a valid field test. Needs ground-coupled takes.
 
-Test without hardware: `python -m pytest -q test_bridge_piezo.py` (fake piezo: quiet, knocks, stuck, offset).
+3. **Footstep rule** (`vibration_detector.FootstepRule`, on by default, `--no-footstep-rule` turns it off;
+   **NOT field-validated**). Impact onsets in the piezo stream (deviation over the detector's impulse threshold
+   after >= 50 ms below it; onsets < 0.15 s apart = one impact). If the last 3 s hold 3-10 impacts spanning >= 1.2 s
+   with a median interval of 0.3-1.1 s (about 1-3 steps/s), the bridge sends an alert `class walk_run`,
+   `"source": "vibration"`, `verified: false`, confidence = threat = rule strength 0.5-1.0 (0.5 + 0.25 x regularity
+   + 0.25 x step count), plus `steps`, `step_rate_hz`. It works with a quiet mic, shares the walk_run cooldown with
+   the mic, and a mic alert in the same window wins (mic alerts now carry `"source": "mic"`; the backend ignores
+   the field). Thresholds were set from gait rates, not fitted to data.
+   - Evidence: the only real evidence is one live log where walking gave `vib strong` while the mic stayed quiet.
+     The field-session piezo was held against the playback phone, so the recordings cannot validate it. On them
+     (offline, `real/*/*.wav`) it is on in 6-12% of windows of EVERY class, noise included (noise 9.3%, 4/12 takes:
+     handling knocks; walk 8.2%). That is no discrimination on these takes. For that reason
+     `start_demo_live.bat --fake` runs the bridge with `--no-footstep-rule` (R1 noise_02 would fire at ~19 s).
+   - Synthetic checks (`test_footstep_rule.py`): fires on 1.0 / 1.8 / 2.8 steps/s (first alert ~2 s after the 3rd
+     step); silent on quiet, one knock, a 3-knock burst, 6/s rattle, continuous 30 Hz vibration. Bridge replay of a
+     synthetic device file (quiet mic + steps at 1.8/s): 3 walk_run alerts with the mic "quiet"; 0 with the rule off.
+   - To validate: ground-coupled takes (box on/in the ground) of walking at 1, 3, 5 m plus noise/handling takes.
+
+Test without hardware: `python -m pytest -q test_bridge_piezo.py test_footstep_rule.py` (fake piezo: quiet, knocks,
+stuck, offset; synthetic footsteps).
+
+### Quiet gate (`--quiet-factor`)
+A window below `--quiet-factor` x the calibrated loudness counts as quiet (Normal/Noise, mic model not run). Share of
+windows (after a 3 s median calibration) that pass the gate on `real/*/*.wav` (measured by the user; re-computed here with
+the bridge's calibration, same within 1 point; the 1.5x column computed here):
+
+| class | 2.0x (default) | 1.7x | 1.5x | 1.4x |
+|---|---|---|---|---|
+| walk | 29% | 37% | 46% | 51% |
+| dig | 40% | 49% | 54% | 58% |
+| cut | 54% | 70% | 78% | 84% |
+| vehicle | 71% | 80% | 84% | 86% |
+| noise | 38% | 45% | 51% | 57% |
+
+Walk (the weakest class) loses 71% of its windows at the gate at 2.0x. Lowering the gate lets more intrusion
+windows reach the model, but also more noise windows (the model then has to call them Normal/Noise). **Recommended
+for a quiet demo room: `--quiet-factor 1.5`** (walk 29 -> 46%, noise 38 -> 51%). This is now the LIVE preset
+(`--port/--udp/--tcp`); `--wav` replays and the evaluation stay at 2.0.
+
+### Speech rule: tested and REJECTED (negative result)
+Idea: drop windows that are human speech (people talking near the node) before the mic model. `speech_rule_check/`
+(`speech_rule.py`, `check_speech.py`, `speech_rule_results.txt`): a window is speech if >= 40% of its louder 50 ms
+frames are voiced (autocorrelation peak >= 0.5 at an 85-300 Hz pitch) and kurtosis < 6; thresholds fixed in
+advance. On `real/*/*.wav` windows passing a 1.4x gate (re-run here, identical):
+
+| class | gated windows | flagged as speech | takes > 50% flagged |
+|---|---|---|---|
+| cut | 592 | 20.1% | 2/12 |
+| dig | 410 | 9.0% | 0/12 |
+| noise | 402 | 19.7% | 2/12 |
+| vehicle | 405 | 4.4% | 0/8 |
+| walk | 364 | 5.5% | 0/12 |
+
+It flags cutting (a pitched sawing sound) as often as noise, so suppressing "speech" would remove 20% of the cut
+windows: not wired into the bridge. (The noise takes are not speech-labelled either, so even its 20% on noise is
+not a measured speech hit rate.)
 
 ## Send model predictions to the dashboard
 
@@ -283,6 +370,9 @@ This replays the 101 fold-5 recordings that the hold-out model never saw. Each r
 | `vibration_detector.py`, `vib_check.py` | Rule-based piezo vibration detector + health; check on field recordings |
 | `train_piezo.py` | Simulation-trained piezo classifier (`models/piezo_sim.joblib`) |
 | `test_bridge_piezo.py` | Fake-piezo unit tests for the bridge |
+| `test_calibration.py` | Calibration presets, percentile baselines, start-up warnings, `recalibrate` command |
+| `test_footstep_rule.py` | Synthetic-piezo tests for the footstep rule (`vibration_detector.FootstepRule`) |
+| `speech_rule_check/` | Speech (voicing) rule + check on `real/`: rejected (negative result, see Vibration section) |
 | `firmware/sensor_stream/` | ESP32-S3 firmware streaming mic + piezo at 4 kHz over USB (fallback) |
 | `firmware/sensor_stream_wifi/` | Same stream over Wi-Fi (UDP broadcast->unicast, UDP fixed IP, or TCP) with sequence numbers (`secrets.example.h` -> `secrets.h`) |
 | `udp_link.py`, `fake_udp_node.py`, `test_udp_source.py`, `test_tcp_source.py` | Packet format, `UdpSource`/`TcpSource` (gaps, loss, jitter, offline, source lock, discovery reply); fake Wi-Fi node (UDP/TCP) replaying device WAVs; tests |
