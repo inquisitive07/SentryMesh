@@ -5,6 +5,7 @@ import { useEvents } from '../hooks/useEvents'
 import { NodeStatusBadge, ClassBadge, PiezoHealthBadge } from '../components/StatusBadge'
 import { formatNodeName, getClassLabel } from '../utils/labels'
 import { formatRelativeTime } from '../utils/time'
+import ThreatSummary from '../components/ThreatSummary'
 
 export default function Nodes() {
   const { nodesStatus, loading } = useEvents()
@@ -94,6 +95,18 @@ export default function Nodes() {
                       <PiezoHealthBadge health={node.piezoHealth} online={node.online} />
                     </div>
                   </div>
+
+                  {/* Last alert, threat first */}
+                  {node.lastEvent && (
+                    <div className={`p-2.5 rounded-lg border ${
+                      node.lastEvent.isThreat ? 'bg-rose-950/30 border-rose-500/40' : 'bg-slate-900/60 border-slate-800'
+                    }`}>
+                      <ThreatSummary event={node.lastEvent} size="sm" />
+                      <span className="block text-[10px] text-slate-500 mt-0.5">
+                        last alert {formatRelativeTime(node.lastEvent.timestamp)}
+                      </span>
+                    </div>
+                  )}
 
                   {/* Node Metrics List */}
                   <div className="space-y-2.5 my-4 text-xs">

@@ -95,6 +95,14 @@ class Correlator:
         self.repeat_min_conf = float(cf["repeat_min_conf"])
         cs = c["weather"].get("consistency_share")   # config v2 (Phase 4b); absent/null = v1
         self.consistency_share = None if cs is None else float(cs)
+        # config v3 (Phase 4c): class-specific consistency threshold = the share a WEATHER source gives that class
+        # (from the node classifier's normal_noise confusion row, `weather_class_share`) + consistency_margin.
+        # Replaces consistency_share when set; absent/null = v2 rule.
+        cm = c["weather"].get("consistency_margin")
+        self.consistency_margin = None if cm is None else float(cm)
+        self.weather_class_share = dict(c["weather"].get("weather_class_share") or {})
+        if self.consistency_margin is not None and not self.weather_class_share:
+            raise ValueError("weather.consistency_margin needs weather.weather_class_share")
         self.gap_hold = float(c["gap"]["hold_s"])
         out = c["output"]
         self.update_interval = float(out["update_min_interval_s"])
@@ -143,6 +151,9 @@ class Correlator:
     def advance(self, t: float) -> list[dict]:
         """Process everything received up to t; returns emissions [{'msg': {...}, 'publish': bool, 't': t}]."""
         self.t = t
+        if self.weather.freeze_cap is not None:   # config v3: nodes whose baseline must not absorb a source
+            self.weather.hold_nodes = {e.node_id for inc in self.incidents if not inc.closed
+                                       for e in inc.evidence if e.votes and t - e.t <= self.window}
         self.weather.update(t)
         pending, self.pending = self.pending, []
         touched: set[str] = set()
@@ -316,7 +327,7 @@ class Correlator:
         evidence came in during an environmental period, only evidence of the fused class counts for confirmation,
         and that class must hold >= consistency_share of the class score (same weights as _fuse). Weather is heard
         as scattered classes; an intruder as one class."""
-        if self.consistency_share is None or not any(e.env and e.votes for e in track_evs):
+        if (self.consistency_share is None and self.consistency_margin is None) or                 not any(e.env and e.votes for e in track_evs):
             return inc_evs, track_evs
         score = defaultdict(float)
         for e in track_evs:
@@ -325,7 +336,9 @@ class Correlator:
         if not score:
             return inc_evs, track_evs
         cls = max(score, key=score.get)
-        if score[cls] < self.consistency_share * sum(score.values()):
+        need = (self.consistency_share if self.consistency_margin is None
+                else min(1.0, float(self.weather_class_share.get(cls, 0.0)) + self.consistency_margin))
+        if score[cls] < need * sum(score.values()):
             return [], []
         return [e for e in inc_evs if e.cls == cls], [e for e in track_evs if e.cls == cls]
 

@@ -58,6 +58,9 @@ def init(conn: sqlite3.Connection) -> None:
     # Upgrade: piezo_health (latest value from heartbeats) added later; ALTER only if the column is missing.
     if "piezo_health" not in {r["name"] for r in conn.execute("PRAGMA table_info(nodes)")}:
         conn.execute("ALTER TABLE nodes ADD COLUMN piezo_health TEXT")
+    # Upgrade: optional per-alert threat score (0-1, NULL = not reported) added later; same pattern.
+    if "threat" not in {r["name"] for r in conn.execute("PRAGMA table_info(events)")}:
+        conn.execute("ALTER TABLE events ADD COLUMN threat REAL")
     # Backfill nodes that already have events (idempotent), so upgraded databases show their old nodes.
     conn.execute(
         """INSERT OR IGNORE INTO nodes (node_id, status, last_seen, first_seen)
@@ -70,10 +73,10 @@ def init(conn: sqlite3.Connection) -> None:
 
 
 # ---------------------------------------------------------------- events
-def insert_event(conn, node_id, timestamp, cls, confidence, verified) -> int:
+def insert_event(conn, node_id, timestamp, cls, confidence, verified, threat=None) -> int:
     cur = conn.execute(
-        "INSERT INTO events (node_id, timestamp, class, confidence, verified) VALUES (?,?,?,?,?)",
-        (node_id, timestamp, cls, confidence, int(verified)),
+        "INSERT INTO events (node_id, timestamp, class, confidence, verified, threat) VALUES (?,?,?,?,?,?)",
+        (node_id, timestamp, cls, confidence, int(verified), threat),
     )
     conn.commit()
     return cur.lastrowid

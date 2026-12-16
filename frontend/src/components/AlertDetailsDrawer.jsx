@@ -3,6 +3,7 @@ import { X, ShieldCheck, ShieldAlert, Cpu, Radio, Video, Clock, Layers, ArrowUpR
 import { Link } from 'react-router-dom'
 import { ClassBadge, VerificationBadge } from './StatusBadge'
 import ConfidenceBar from './ConfidenceBar'
+import ThreatSummary from './ThreatSummary'
 import { formatDateTime, calculateLatency, formatRelativeTime } from '../utils/time'
 import { formatNodeName } from '../utils/labels'
 
@@ -13,7 +14,16 @@ export function AlertDetailsContent({ event, showFullPageLink = true }) {
 
   return (
     <div className="space-y-6">
-      {/* Top Banner: Verification & Summary */}
+      {/* Threat first: "Threat detected", class as "likely <class> (conf)" */}
+      <div
+        className={`p-4 rounded-xl border ${
+          event.isThreat ? 'bg-rose-950/30 border-rose-500/40' : 'bg-emerald-950/20 border-emerald-500/30'
+        }`}
+      >
+        <ThreatSummary event={event} />
+      </div>
+
+      {/* Verification & Summary */}
       <div
         className={`p-4 rounded-xl border ${
           event.verified
@@ -51,8 +61,10 @@ export function AlertDetailsContent({ event, showFullPageLink = true }) {
 
         <div className="p-3 bg-slate-900/90 rounded-lg border border-slate-800 space-y-1">
           <span className="text-slate-400 uppercase tracking-wider text-[10px]">Classification</span>
-          <div>
+          <div className="flex items-center gap-1.5 text-slate-300">
+            <span>likely</span>
             <ClassBadge cls={event.class} size="sm" />
+            <span className="font-mono">({event.confidencePercent}%)</span>
           </div>
         </div>
 

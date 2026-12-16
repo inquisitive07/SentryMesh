@@ -195,9 +195,10 @@ def test_local_peak_during_storm_is_still_raised():
 
 # --- config v2 (Phase 4b): own-baseline peak test + class consistency in weather -------------------
 def v2_cfg(**weather):
-    """CFG (config.yaml, which carries v2) with the two v2 switches set explicitly; v2_cfg(off) = v1 behaviour."""
+    """CFG (config.yaml, which carries v3) set to v2 explicitly (v3's freeze off); v2_cfg(off) = v1 behaviour."""
     cfg = copy.deepcopy(CFG)
-    cfg["correlator"]["weather"].update({"baseline_window_s": 60.0, "consistency_share": 0.7})
+    cfg["correlator"]["weather"].update({"baseline_window_s": 60.0, "consistency_share": 0.7,
+                                         "baseline_freeze_s": None})
     cfg["correlator"]["weather"].update(weather)
     return cfg
 
@@ -415,3 +416,70 @@ def test_live_summary_reads_session(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "node_01 telemetry: 10 messages" in out and "'walk_run': 2" in out
     assert "node_01 alerts: 1" in out and "INC-1" in out and "CONFIRMED" in out
+
+
+# --- config v3 (Phase 4c) switches: baseline percentile / freeze, class-specific consistency, source window -----
+WCS = {"walk_run": 0.1008, "vehicle": 0.4034, "digging": 0.1765, "climbing_cutting": 0.3193}
+
+
+def _stationary(cfg, seconds=160):
+    """Storm; from t=60 s sim_05 is 18 dB louder with a steady class (a stationary cutter), alerting every 3 s."""
+    f = Feed(cfg)
+    for k in range(int(seconds * 2)):
+        on = k >= 120
+        storm_tick(f, extra={"sim_05": (24.0, "climbing_cutting", 0.8)} if on else None)
+        if on and k % 6 == 0:
+            f.alert("sim_05", "climbing_cutting", 0.8)
+        f.step()
+    return f
+
+
+@pytest.mark.parametrize("extra, absorbed", [({}, True), ({"baseline_freeze_s": 300.0}, False),
+                                             ({"baseline_percentile": 10.0, "baseline_window_s": 300.0}, False)],
+                         ids=["v2 median", "freeze", "p10 over 300 s"])
+def test_stationary_source_absorbed_by_median_but_not_by_freeze_or_low_percentile(extra, absorbed):
+    f = _stationary(v2_cfg(**extra))
+    rise = f.cor.weather.peak_levels(f.t - 0.5)["sim_05"]
+    assert (rise < 3.0) is absorbed, rise
+
+
+def test_class_specific_consistency_lets_a_50pct_walker_confirm_in_weather():
+    """Walker heard as walk_run on ~50% of class votes (a ~50%-accurate node): fails share 0.7, passes walk's
+    weather share (0.10) + margin 0.15."""
+    classes = ["walk_run", "vehicle", "walk_run", "digging", "walk_run", "climbing_cutting"]
+    for cfg, expect in ((v2_cfg(baseline_window_s=None), False),
+                        (v2_cfg(baseline_window_s=None, consistency_share=None, consistency_margin=0.15,
+                                weather_class_share=WCS), True)):
+        f = Feed(cfg)
+        for k in range(40):
+            c = classes[k % len(classes)]
+            storm_tick(f, extra={"sim_05": (24.0, c, 0.8)} if k >= 20 else None)
+            if k >= 20 and k % 3 == 0:
+                f.alert("sim_05", c, 0.8)
+            f.step()
+        f.finish()
+        assert f.cor.weather.active
+        assert any(e["msg"]["confirmed"] for e in f.out) is expect
+
+
+def test_margin_needs_weather_class_share():
+    with pytest.raises(ValueError):
+        Feed(v2_cfg(consistency_margin=0.15))
+
+
+def test_source_window_tells_a_scattered_vehicle_from_weather():
+    """All nodes raised; at each tick only 2 nodes say 'vehicle' (never the 3 the per-tick rule needs), but every
+    node says it on 1/4 of its ticks: weather for v1/v2, a real source with source_window_s."""
+    for cfg, expect_weather in ((v2_cfg(), True), (v2_cfg(source_window_s=5.0, source_min_share=0.2), False)):
+        f = Feed(cfg)
+        for k in range(40):
+            extra = {n: (6.0, "vehicle", 0.6) for i, n in enumerate(SIM_NODES) if (k + i) % 4 == 0}
+            storm_tick(f, extra=extra)
+            f.step()
+        assert f.cor.weather.active is expect_weather
+
+
+def test_live_config_correlator_is_frozen_v3():
+    frozen = SIM_DIR / "evaluation" / "frozen_config_v3.yaml"
+    live = yaml.safe_load(open(SIM_DIR / "config.yaml", encoding="utf-8"))["correlator"]
+    assert live == yaml.safe_load(open(frozen, encoding="utf-8"))["correlator"]

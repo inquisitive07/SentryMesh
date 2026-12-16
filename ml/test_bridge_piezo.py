@@ -2,7 +2,7 @@
 import numpy as np
 
 from config import FS, WIN
-from live_mic_bridge import PiezoAnalyzer, ProbaSmoother, piezo_fields, telemetry_packet
+from live_mic_bridge import PiezoAnalyzer, ProbaSmoother, piezo_fields, telemetry_packet, threat_score
 
 RNG = np.random.default_rng(0)
 
@@ -69,3 +69,12 @@ def test_smoother_is_causal_and_resets():
     assert np.allclose(s(b), [0.5, 0.5])
     s(b); assert np.allclose(s(b), [0.0, 1.0])       # only the last 3
     s.reset(); assert np.allclose(s(a), a)
+
+
+def test_threat_score_is_one_minus_noise_and_in_telemetry():
+    classes = ["normal_noise", "walk_run", "vehicle", "digging", "climbing_cutting"]
+    assert abs(threat_score([0.3, 0.1, 0.2, 0.25, 0.15], classes) - 0.7) < 1e-9
+    assert threat_score([0.5, 0.5], ["walk_run", "vehicle"]) is None          # no noise class: no score
+    t = telemetry_packet("node_01", 0.01, 0.002, 0.01, 0.002, "digging", 0.8, None, 0.734)
+    assert t["threat"] == 0.73
+    assert "threat" not in telemetry_packet("node_01", 0.01, 0.002, 0.01, 0.002, "digging", 0.8)

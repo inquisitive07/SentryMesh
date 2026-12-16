@@ -8,3 +8,4 @@ micromlgen>=1.1
 paho-mqtt>=2.0
 sounddevice>=0.4   # only for predict_audio.py --mic
 pyserial>=3.5        # live_mic_bridge.py (ESP32 over USB)
+# Optional (Phase 5d, embeddings.py / embed_eval.py only): pip install -r requirements-embeddings.txt

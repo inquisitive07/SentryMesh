@@ -147,8 +147,9 @@ export function EventProvider({ children }) {
           intrusionAlerts.forEach((alert) => {
             const verifiedText = alert.verified ? 'Verified by CCTV' : 'Unverified – sensors only'
             addToast({
-              title: `${alert.classLabel} detected at ${alert.nodeLabel}`,
-              message: `${alert.confidencePercent}% confidence – ${verifiedText}`,
+              title: `Threat detected at ${alert.nodeLabel}` +
+                (alert.threatPercent !== null ? ` (${alert.threatPercent}%)` : ''),
+              message: `${alert.likelyText} – ${verifiedText}`,
               type: alert.verified ? 'critical' : 'warning',
               timestamp: new Date(),
               alertId: alert.id,

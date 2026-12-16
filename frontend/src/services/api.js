@@ -33,12 +33,17 @@ export function normalizeEvent(raw) {
 
   const cctvClass = raw.cctv_class || null
 
+  // Threat score from the node (1 - P(normal_noise)); only the node_01 bridge sends it
+  const threat =
+    raw.threat !== undefined && raw.threat !== null && !Number.isNaN(Number(raw.threat)) ? Number(raw.threat) : null
+  const classLabel = getClassLabel(raw.class)
+
   return {
     id: raw.id,
     nodeId: raw.node_id,
     nodeLabel: formatNodeName(raw.node_id),
     class: raw.class,
-    classLabel: getClassLabel(raw.class),
+    classLabel,
     confidence: confidence,
     confidencePercent: confidencePercent,
     verified: isVerified,
@@ -49,6 +54,11 @@ export function normalizeEvent(raw) {
     acousticConfidence,
     cctvConfidence,
     cctvClass,
+    // Threat view: "Threat detected" + "likely <class> (conf)"
+    threat,
+    threatPercent: threat === null ? null : Math.round(threat * 100),
+    isThreat: raw.class !== 'normal_noise',
+    likelyText: `likely ${classLabel} (${confidencePercent}%)`,
     // Helper flags
     isNormalNoise: raw.class === 'normal_noise',
     raw, // preserve raw reference if needed

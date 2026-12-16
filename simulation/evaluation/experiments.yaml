@@ -8,6 +8,7 @@ seeds:
   tuning: [1, 20]          # the only seeds that may be used to tune the correlator
   evaluation: [101, 150]   # never used for tuning; the reported results. USED for v1 AND v2 (Phase 4b, incl. stress):
                            # a v3 must be tuned on 1-20 (incl. stress scenarios) and evaluated on NEW seeds 151-200
+  v3eval: [201, 250]       # Phase 4c (--seeds v3eval): the ONE final evaluation of v3 (with v1, v2), never used before
   new: [151, 200]          # Phase 5c (--seeds new): fresh seeds, never used before (measured vs assumed classifier)
   quick: 5                 # --quick: the first 5 seeds of the chosen set
 

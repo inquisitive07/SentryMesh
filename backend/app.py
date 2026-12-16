@@ -125,10 +125,11 @@ def handle_alert(msg):
         return
     with lock:
         event_id = db.insert_event(conn, alert.node_id, alert.timestamp.isoformat(),
-                                   alert.cls.value, alert.confidence, alert.verified)
+                                   alert.cls.value, alert.confidence, alert.verified, alert.threat)
         row = db.get_event(conn, event_id)
     stats["stored"] += 1
-    print(f"[mqtt] stored {alert.node_id} {alert.cls.value} {alert.confidence:.2f} verified={alert.verified}")
+    thr = "" if alert.threat is None else f" threat={alert.threat:.2f}"
+    print(f"[mqtt] stored {alert.node_id} {alert.cls.value} {alert.confidence:.2f} verified={alert.verified}{thr}")
     register_seen(alert.node_id, "online")                      # an alert proves the node is alive
     broadcast_threadsafe({"type": "alert", "data": row})
 

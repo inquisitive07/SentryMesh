@@ -38,3 +38,15 @@ v2 = v1 + two weather-rejection changes, tuned on seeds 1-20 only with tuning we
 6. **Possible v3 (not implemented).** Freeze a node's baseline while it has non-noise class evidence or belongs to an open incident, or use a low percentile over a longer window. Any v3 must be tuned on seeds 1-20 including the stress scenarios, and evaluated on new seeds 151-200: seeds 101-150 have now been used to evaluate v1 and v2 (including the stress scenarios) and must not be used to choose or evaluate a v3.
 
 Full v1 vs v2 tables: `summary.md` (end) and `results_v2/v1_vs_v2.md`.
+
+## Update (Phase 4c, 2026-12-11): live correlator config = v3
+
+**v3 was chosen as the live config from the seeds 201-250 table (`evaluation/v3_compare.md`).** v3 =
+`evaluation/frozen_config_v3.yaml` (ef4642f460fe) = v1 + `weather.baseline_window_s: 60` + `weather.baseline_freeze_s: 300`
+(no class-consistency share). It was tuned on seeds 1-20 only (`evaluation/tuning_v3.md`) and frozen before its single
+final evaluation on seeds 201-250. With the device mic model's MEASURED confusion matrix (DJ Hostel [rectangle]):
+E1 confirmed detection v1 1.00 [0.87], v2 0.86 [0.74], v3 1.00 [0.87]; E2N storm false alarms/h (alerts + telemetry)
+22.0 [24.9] / 5.0 [5.0] / 15.6 [16.7]; stationary cutter midway, confirmation lost after 60 s 0.00 [0.36] / 0.20 [1.00]
+/ 0.00 [0.28]. With the assumed 0.80 matrix detection is equal for all three and storm false alarms are 4.1 [3.9] /
+0.3 [0.4] / 2.2 [1.9]/h. The recommendation above (v2 for ~26 m spacing) is superseded: v2 loses detection with the
+measured classifier. Numbers above this section are unchanged (seeds 101-150).

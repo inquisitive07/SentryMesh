@@ -1,0 +1,6 @@
+class    takes  gated windows  flagged speech   takes with >50% flagged
+cut         12            592     119 (20.1%)   2/12
+dig         12            410      37 ( 9.0%)   0/12
+noise       12            402      79 (19.7%)   2/12
+vehicle      8            405      18 ( 4.4%)   0/8
+walk        12            364      20 ( 5.5%)   0/12

@@ -5,6 +5,12 @@ its alerts AND telemetry reach the correlator, it combines with sim nodes into o
 create false alarms on its own. node_01 is at s = 26.3 m on the DJ Hostel fence, between sim_02 (13.1 m) and
 sim_03 (39.4 m) (`config.yaml` `world.real_nodes`).
 
+node_01 incidents are **sensors-only (UNVERIFIED)**: node_01 lies inside cam_gate's 15 m circle on the map, but the
+camera is simulated and only sees simulated events, and the bridge sends `verified=false`. Expect "unverified
+(sensors only)" for node_01-only incidents; that is not a fault. Rehearsal without the ESP32:
+`simulation\start_demo_live.bat --fake`; the fake node plays background noise only, until you press w/d/c/v in its
+window (one walk/dig/cut/vehicle take, then background; n = background now).
+
 ## Setup (one cmd window each, from the repo root `C:\Users\mbara\Desktop\projects\SentryMesh`)
 Python windows first run `venv\Scripts\activate`. Close the Arduino Serial Monitor (it holds the COM port).
 
@@ -13,7 +19,7 @@ Python windows first run `venv\Scripts\activate`. Close the Arduino Serial Monit
 | 1 | `amqtt -c simulation\amqtt.yaml` | broker listening on 1883 and 9001 |
 | 2 | `cd simulation && python -m sim.serve` | "8 sim nodes online, idle" |
 | 3 | `cd simulation && python -m correlator.run` | prints its log folder `runs\live_<timestamp>`: note it |
-| 4 | `cd ml && python live_mic_bridge.py --port COM12` (your port) | stay quiet 3 s: "Baseline loudness ... noise floor ... dBFS" |
+| 4 | `cd ml && python live_mic_bridge.py --port COM12` (your port) | box still + quiet 10 s: "Calibrated ... mic baseline ... dBFS", no WARNING (else fix, press r) |
 | 5 | `cd simulation\viewer && npm run dev` -> http://localhost:5174 | node_01 post with blue ring + REAL tag |
 | (opt) | `cd backend && uvicorn app:app --reload`, `cd frontend && npm run dev` | dashboard shows node_01 alerts |
 
@@ -50,5 +56,25 @@ Stop: Ctrl+C in every window (bridge first, so node_01 publishes "offline").
 
 Things to look at: node_01 telemetry rate should be ~2/s (like sim nodes). At rest its excess over the noise floor
 should mostly stay below 4.5 dB (the correlator's level margin); if `live_summary` shows many quiet windows above it,
-the bridge's 3 s calibration was too quiet or too short for the room. That is a Phase 5 calibration item, not
+the bridge's calibration was too quiet for the room (press r to recalibrate; `--diag` shows the ratios). That is a Phase 5 calibration item, not
 something to tune during the test.
+
+## Wi-Fi node (ESP32 on a power bank) - 10-minute bench test
+Full checklist: `HARDWARE_DAY.md` (repo root); details: `ml/README.md`, "Live over Wi-Fi". In the setup table above,
+step 4 becomes `cd ml && python live_mic_bridge.py --udp 5005` (or run `simulation\start_demo_live.bat`, which
+starts everything). ESP32 LED: blinking = connecting, solid = streaming.
+
+| # | what | pass if |
+|---|---|---|
+| 1 | Quiet first: USB run (`--port COMx`), note "Calibrated ... mic baseline X dBFS", Ctrl+C. Then the Wi-Fi run in the same place, same quiet: note its floor | Wi-Fi floor within ~2 dB of USB (Wi-Fi bursts can add supply noise to the ADC) and bridge lines mostly `quiet` |
+| 2 | Power bank, node 3-5 m from the laptop (then once in the real demo spot), 10 min, normal room noise | `link loss` column mostly 0.0%; Ctrl+C link summary: lost < 1% of packets, no node restarts |
+| 3 | Stamp/knock next to the node 5 times, ~1 min apart; watch the dashboard | each gives `>>> ALERT` and appears on the dashboard within ~2 s of the sound (~1-1.5 s is the 2-window gate itself) |
+| 4 | Switch the power bank off for 10 s, then on | bridge prints `LINK OFFLINE` ~5 s after, node_01 offline on dashboard/correlator; after power-on LED solid again, `LINK ONLINE`, a `LINK GAP` line (`node restarts 1`), node online |
+| 5 | Turn the hotspot off for 20 s, then on | LED blinks, offline after 5 s, reconnects by itself (within ~15-30 s), online again |
+
+Report: the two floor values (test 1), the Ctrl+C link summary and the jitter range seen (test 2), the 5 alert
+delays (test 3), and anything from tests 4-5. If loss is above 1%: move the node closer / line of sight to the
+phone, keep the phone's other traffic low; if it stays above 1%, **plan B = TCP**: `LINK_MODE LINK_TCP` in
+`secrets.h`, re-flash, bridge `--tcp 5005` (`start_demo_live.bat --tcp`), and repeat tests 2-4 (loss should go to
+~0; check the alert delay in test 3 again, since TCP turns loss into delay). **USB fallback** for the demo: flash `ml/firmware/sensor_stream/`, plug
+in USB, `python live_mic_bridge.py --port COM12` (Serial Monitor closed).

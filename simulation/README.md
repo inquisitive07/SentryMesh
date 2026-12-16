@@ -172,6 +172,10 @@ From `simulation\` with the venv active (`pip install -r requirements.txt` adds 
   E2N non-uniform weather, E3 node spacing (E3R: random node layout per seed), E4 node accuracy, E5 node failures,
   E6 wrong-guess confidence). Experiments may override simulation constants only (`sim_overrides`), never the
   correlator. Scoring rules: `evaluation/metrics.py`.
+- Phase 4c, correlator config v3 (tuned for the measured classifier on seeds 1-20, `evaluation/tuning_v3.md`):
+  `python -m evaluation.tune_v3 build|eval|table` (tuning harness); final evaluation once on seeds 201-250:
+  `run_all --seeds v3eval --config v1|v2|v3 [--classifier measured] --only E1,E2N,E5`, then
+  `python -m evaluation.compare_classifier --v3` -> `evaluation/v3_compare.md`.
 - Phase 5c, measured node classifier: `python -m evaluation.measured_confusion build` writes
   `evaluation/measured_confusion.yaml` (device mic model, leave-one-round-out, 3-window smoothed; mapping in the
   file). `run_all --seeds new` (151-200) and `--classifier measured` -> `results[_v2]_new[_measured]/`;
