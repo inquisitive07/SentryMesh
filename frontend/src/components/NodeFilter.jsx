@@ -10,6 +10,8 @@ export default function NodeFilter({
   onChangeClasses = () => {},
   verifiedFilter = 'all', // 'all' | 'verified' | 'unverified'
   onChangeVerified = () => {},
+  sourceFilter = 'all', // 'all' | 'iot' | 'cv'
+  onChangeSource = () => {},
   minConfidence = 0,
   onChangeMinConfidence = () => {},
   hideNoise = true,
@@ -157,8 +159,35 @@ export default function NodeFilter({
       </div>
 
       {/* Filter Row 2: Verification, Min Confidence, Hide Noise, Sort */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-3 border-t border-slate-800/60">
-        
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 pt-3 border-t border-slate-800/60">
+
+        {/* Source: sensor nodes vs CV camera */}
+        <div>
+          <label className="block text-xs font-medium text-slate-400 mb-1.5 uppercase tracking-wider">
+            Source
+          </label>
+          <div className="flex bg-slate-950/80 rounded-lg p-0.5 border border-slate-800 text-xs" data-testid="source-filter">
+            {[
+              ['all', 'All'],
+              ['iot', 'Sensors'],
+              ['cv', 'CV'],
+            ].map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => onChangeSource(mode)}
+                className={`flex-1 py-1 px-2 rounded-md transition-colors text-xs ${
+                  sourceFilter === mode
+                    ? 'bg-slate-800 text-cyan-300 font-semibold shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Verification Status */}
         <div>
           <label className="block text-xs font-medium text-slate-400 mb-1.5 uppercase tracking-wider">

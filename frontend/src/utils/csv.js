@@ -13,6 +13,8 @@ export function exportAlertsToCsv(events, filename = null) {
     'Node Name',
     'Class',
     'Class Label',
+    'Source',
+    'Reason',
     'Confidence (%)',
     'Verification Status',
     'Event Timestamp (UTC)',
@@ -21,7 +23,7 @@ export function exportAlertsToCsv(events, filename = null) {
   ]
 
   const rows = events.map((ev) => {
-    const verifiedText = ev.verified ? 'Verified (CCTV)' : 'Unverified (Sensors only)'
+    const verifiedText = ev.isCv ? 'N/A (CV camera)' : ev.verified ? 'Verified (CCTV)' : 'Unverified (Sensors only)'
     const latency = calculateLatency(ev.timestamp, ev.receivedAt) || 'N/A'
     
     return [
@@ -30,6 +32,8 @@ export function exportAlertsToCsv(events, filename = null) {
       ev.nodeLabel,
       ev.class,
       ev.classLabel,
+      ev.source || 'iot',
+      ev.reason || '',
       `${ev.confidencePercent}%`,
       verifiedText,
       ev.timestamp,

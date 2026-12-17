@@ -28,6 +28,9 @@ export default function Alerts() {
   }, [searchParams])
 
   const verifiedFilter = searchParams.get('verified') || 'all'
+  // Source filter (URL ?source=): all | iot (sensor nodes) | cv (edge camera)
+  const sourceParam = searchParams.get('source')
+  const sourceFilter = sourceParam === 'iot' || sourceParam === 'cv' ? sourceParam : 'all'
   const minConfidence = Number(searchParams.get('min_conf')) || 0
   const hideNoise = searchParams.get('hide_noise') !== 'false' // default true
   const sortParam = searchParams.get('sort') || 'time_desc'
@@ -60,6 +63,10 @@ export default function Alerts() {
 
   function handleVerifiedChange(mode) {
     updateParams({ verified: mode === 'all' ? null : mode, page: 1 })
+  }
+
+  function handleSourceChange(mode) {
+    updateParams({ source: mode === 'all' ? null : mode, page: 1 })
   }
 
   function handleMinConfidenceChange(val) {
@@ -97,12 +104,20 @@ export default function Alerts() {
           return false
         }
 
-        // Verification filter
-        if (verifiedFilter === 'verified' && !ev.verified) {
+        // Source filter
+        if (sourceFilter !== 'all' && ev.source !== sourceFilter) {
           return false
         }
-        if (verifiedFilter === 'unverified' && ev.verified) {
-          return false
+
+        // Verification filter: "verified by CCTV" only means something for sensor alerts,
+        // so camera alerts are left to the source filter instead of counting as "unverified".
+        if (!ev.isCv) {
+          if (verifiedFilter === 'verified' && !ev.verified) {
+            return false
+          }
+          if (verifiedFilter === 'unverified' && ev.verified) {
+            return false
+          }
         }
 
         // Min confidence
@@ -122,7 +137,7 @@ export default function Alerts() {
         const timeB = parseDate(b.timestamp)?.getTime() || 0
         return sortDirection === 'asc' ? timeA - timeB : timeB - timeA
       })
-  }, [events, selectedNodes, selectedClasses, verifiedFilter, minConfidence, hideNoise, sortField, sortDirection])
+  }, [events, selectedNodes, selectedClasses, verifiedFilter, sourceFilter, minConfidence, hideNoise, sortField, sortDirection])
 
   // Pagination calculation
   const totalPages = Math.max(1, Math.ceil(filteredEvents.length / PAGE_SIZE))
@@ -151,7 +166,7 @@ export default function Alerts() {
             Alert Audit & Incident Log
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            Real-time feed of sensor-detected intrusion events, verification states, and telemetry.
+            Real-time feed of sensor and camera detected intrusion events, verification states, and telemetry.
           </p>
         </div>
       </div>
@@ -165,6 +180,8 @@ export default function Alerts() {
         onChangeClasses={handleClassesChange}
         verifiedFilter={verifiedFilter}
         onChangeVerified={handleVerifiedChange}
+        sourceFilter={sourceFilter}
+        onChangeSource={handleSourceChange}
         minConfidence={minConfidence}
         onChangeMinConfidence={handleMinConfidenceChange}
         hideNoise={hideNoise}

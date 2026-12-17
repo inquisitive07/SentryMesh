@@ -7,3 +7,4 @@ ml/evaluation/*
 ml/data/raw/*/*
 !ml/data/raw/*/.gitkeep
 __pycache__/
+snapshots/

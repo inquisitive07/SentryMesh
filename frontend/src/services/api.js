@@ -38,6 +38,15 @@ export function normalizeEvent(raw) {
     raw.threat !== undefined && raw.threat !== null && !Number.isNaN(Number(raw.threat)) ? Number(raw.threat) : null
   const classLabel = getClassLabel(raw.class)
 
+  // Source: 'iot' (MQTT sensor nodes, also every row from before CV existed) or 'cv' (edge camera over HTTP)
+  const source = raw.source === 'cv' ? 'cv' : 'iot'
+  const isCv = source === 'cv'
+  const metadata = raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : null
+  const num = (v) => (v !== undefined && v !== null && !Number.isNaN(Number(v)) ? Number(v) : null)
+  const personConfidence = num(metadata?.person_confidence)
+  const hasSnapshot = Boolean(raw.has_snapshot)
+  const reason = raw.reason || null
+
   return {
     id: raw.id,
     nodeId: raw.node_id,
@@ -58,7 +67,21 @@ export function normalizeEvent(raw) {
     threat,
     threatPercent: threat === null ? null : Math.round(threat * 100),
     isThreat: raw.class !== 'normal_noise',
-    likelyText: `likely ${classLabel} (${confidencePercent}%)`,
+    likelyText: isCv && reason ? `${reason} (${confidencePercent}%)` : `likely ${classLabel} (${confidencePercent}%)`,
+    // CV camera fields (null / false for sensor events)
+    source,
+    isCv,
+    reason,
+    metadata,
+    trackId: num(metadata?.track_id),
+    personConfidence,
+    personConfidencePercent: personConfidence === null ? null : Math.round(personConfidence * 100),
+    detectionMode: metadata?.mode || null,
+    dwellSeconds: num(metadata?.dwell_seconds),
+    sourceName: metadata?.source_name || null,
+    replayed: Boolean(metadata?.replayed), // re-sent from the edge spool after a network drop
+    hasSnapshot,
+    snapshotUrl: isCv && hasSnapshot && raw.id != null ? `${API_BASE}/events/${raw.id}/snapshot` : null,
     // Helper flags
     isNormalNoise: raw.class === 'normal_noise',
     raw, // preserve raw reference if needed
@@ -94,6 +117,13 @@ export async function fetchHealth(signal) {
     nodes_total: Number(data.nodes_total) || 0,
     nodes_online: Number(data.nodes_online) || 0,
     heartbeat_timeout_s: Number(data.heartbeat_timeout_s) || 30,
+    // CV HTTP ingest counters + camera link status (absent on an older backend)
+    cv_received: Number(data.cv_received) || 0,
+    cv_stored: Number(data.cv_stored) || 0,
+    cv_rejected: Number(data.cv_rejected) || 0,
+    cv_duplicates: Number(data.cv_duplicates) || 0,
+    cv_heartbeats: Number(data.cv_heartbeats) || 0,
+    cv_nodes: Array.isArray(data.cv_nodes) ? data.cv_nodes : [],
   }
 }
 
@@ -236,12 +266,13 @@ export function connectAlertsSocket(onMessage, onStatusChange = () => {}) {
  * Fetch events list from GET /events
  * Supports limit, offset, nodeId, cls query parameters
  */
-export async function fetchEvents({ limit = 500, offset = 0, nodeId = null, cls = null, signal } = {}) {
+export async function fetchEvents({ limit = 500, offset = 0, nodeId = null, cls = null, source = null, signal } = {}) {
   const url = new URL(`${API_BASE}/events`)
   if (limit) url.searchParams.set('limit', String(limit))
   if (offset) url.searchParams.set('offset', String(offset))
   if (nodeId) url.searchParams.set('node_id', nodeId)
   if (cls) url.searchParams.set('class', cls)
+  if (source && source !== 'all') url.searchParams.set('source', source) // 'iot' | 'cv'; omitted = every source
 
   const res = await fetch(url.toString(), {
     signal,

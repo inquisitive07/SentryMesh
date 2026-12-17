@@ -61,7 +61,9 @@ export default function AlertDetails() {
           <span>Alert Telemetry #{event.id}</span>
         </h1>
         <p className="text-xs text-slate-400 mt-1">
-          Trimodal perimeter intrusion record captured at {event.nodeLabel}
+          {event.isCv
+            ? `Computer-vision perimeter breach record from ${event.nodeLabel}`
+            : `Trimodal perimeter intrusion record captured at ${event.nodeLabel}`}
         </p>
       </div>
 

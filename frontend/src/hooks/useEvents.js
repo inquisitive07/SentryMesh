@@ -8,6 +8,10 @@ import { usePolling } from './usePolling'
 
 export const EventContext = createContext(null)
 
+// A CV alert re-sent from the camera's offline spool (metadata.replayed) that is older than this only raises a
+// toast: no alarm beep for something that happened minutes ago while the link was down.
+const REPLAY_BEEP_MAX_AGE_MS = 2 * 60 * 1000
+
 export function EventProvider({ children }) {
   // Mode: 'live' or 'demo'
   const [mode, setModeState] = useState(() => {
@@ -48,10 +52,20 @@ export function EventProvider({ children }) {
     nodes_total: 0,
     nodes_online: 0,
     heartbeat_timeout_s: 30,
+    cv_received: 0,
+    cv_stored: 0,
+    cv_rejected: 0,
+    cv_duplicates: 0,
+    cv_heartbeats: 0,
+    cv_nodes: [],
   })
 
   // Backend node list from GET /nodes and WebSocket messages
   const [rawNodes, setRawNodes] = useState([])
+
+  // CV camera link status (separate from sensor nodes: cameras never count towards Nodes Online / Total).
+  // Sources: GET /health cv_nodes (authoritative, every 5 s), WS snapshot.cv_nodes, WS cv_status.
+  const [cvNodes, setCvNodes] = useState([])
 
   // New alert highlights (set of alert IDs)
   const [newAlertIds, setNewAlertIds] = useState(() => new Set())
@@ -140,11 +154,31 @@ export function EventProvider({ children }) {
         const intrusionAlerts = freshlyArrived.filter((e) => e.class !== 'normal_noise')
 
         if (intrusionAlerts.length > 0) {
-          // Play audio beep
-          playAlarmBeep(isMuted)
+          // CV alerts replayed from the camera's spool long after they happened: toast only, never a beep.
+          const nowMs = Date.now()
+          const isStaleReplay = (e) => {
+            if (!e.isCv || !e.replayed) return false
+            const t = parseDate(e.timestamp)?.getTime()
+            return t != null && nowMs - t > REPLAY_BEEP_MAX_AGE_MS
+          }
+          const stale = intrusionAlerts.filter(isStaleReplay)
+          const live = intrusionAlerts.filter((e) => !isStaleReplay(e))
 
-          // Show toast for the latest alert
-          intrusionAlerts.forEach((alert) => {
+          if (live.length > 0) {
+            playAlarmBeep(isMuted)
+          }
+
+          live.forEach((alert) => {
+            if (alert.isCv) {
+              addToast({
+                title: `CV breach at ${alert.nodeLabel}`,
+                message: `${alert.reason || alert.classLabel} – camera detection (${alert.confidencePercent}%)`,
+                type: 'critical',
+                timestamp: new Date(),
+                alertId: alert.id,
+              })
+              return
+            }
             const verifiedText = alert.verified ? 'Verified by CCTV' : 'Unverified – sensors only'
             addToast({
               title: `Threat detected at ${alert.nodeLabel}` +
@@ -155,6 +189,26 @@ export function EventProvider({ children }) {
               alertId: alert.id,
             })
           })
+
+          // Replays after a reconnect can arrive as a burst: one summary toast instead of flooding the screen.
+          if (stale.length === 1) {
+            const a = stale[0]
+            addToast({
+              title: `Replayed CV alert from ${a.nodeLabel}`,
+              message: `${a.reason || a.classLabel} – detected earlier, delivered after the camera reconnected`,
+              type: 'warning',
+              timestamp: new Date(),
+              alertId: a.id,
+            })
+          } else if (stale.length > 1) {
+            addToast({
+              title: `${stale.length} CV alerts replayed from ${stale[0].nodeLabel}`,
+              message: 'Detected while the camera link was down; delivered after it reconnected (no alarm sound).',
+              type: 'warning',
+              timestamp: new Date(),
+              alertId: stale[0].id,
+            })
+          }
         }
       }
     },
@@ -188,6 +242,20 @@ export function EventProvider({ children }) {
     })
   }, [])
 
+  // Merge camera status objects ({node_id, status, last_seen, fps, ...}) into cvNodes
+  const updateCvNodes = useCallback((camOrCams, { replace = false } = {}) => {
+    setCvNodes((prev) => {
+      const map = new Map(replace ? [] : prev.map((c) => [c.node_id, c]))
+      const incoming = Array.isArray(camOrCams) ? camOrCams : [camOrCams]
+      incoming.forEach((cam) => {
+        if (cam && cam.node_id) {
+          map.set(cam.node_id, { ...map.get(cam.node_id), ...cam })
+        }
+      })
+      return Array.from(map.values()).sort((a, b) => a.node_id.localeCompare(b.node_id))
+    })
+  }, [])
+
   // Initial load of history & nodes from HTTP
   const loadInitialData = useCallback(async () => {
     if (mode === 'demo') {
@@ -204,6 +272,7 @@ export function EventProvider({ children }) {
       setIsConnected(true)
       setIsFallback(false)
       setHealth(healthData)
+      updateCvNodes(healthData.cv_nodes || [], { replace: true })
       setEvents(eventsData)
       if (nodesData && nodesData.length > 0) {
         updateNodesState(nodesData)
@@ -216,7 +285,7 @@ export function EventProvider({ children }) {
       setIsFallback(true)
       initMockData()
     }
-  }, [mode, handleNewAlerts, initMockData, updateNodesState])
+  }, [mode, handleNewAlerts, initMockData, updateNodesState, updateCvNodes])
 
   // Polling fallback for events: ONLY runs when mode === 'live' and WebSocket is NOT connected and not in fallback
   const pollEventsFallback = useCallback(async () => {
@@ -243,12 +312,13 @@ export function EventProvider({ children }) {
     try {
       const h = await fetchHealth()
       setHealth(h)
+      updateCvNodes(h.cv_nodes || [], { replace: true })
       setIsConnected(true)
     } catch {
       setIsConnected(false)
       setIsFallback(true)
     }
-  }, [mode, isFallback])
+  }, [mode, isFallback, updateCvNodes])
 
   // Refresh /nodes every 10 s for last_seen
   const refreshNodes = useCallback(async () => {
@@ -279,6 +349,13 @@ export function EventProvider({ children }) {
         if (msg.type === 'snapshot') {
           if (msg.data?.nodes) {
             updateNodesState(msg.data.nodes)
+          }
+          if (Array.isArray(msg.data?.cv_nodes)) {
+            updateCvNodes(msg.data.cv_nodes, { replace: true })
+          }
+        } else if (msg.type === 'cv_status') {
+          if (msg.data) {
+            updateCvNodes(msg.data)
           }
         } else if (msg.type === 'node_status') {
           if (msg.data) {
@@ -312,7 +389,7 @@ export function EventProvider({ children }) {
       disconnect()
       setIsWsConnected(false)
     }
-  }, [mode, isFallback, handleNewAlerts, updateNodesState])
+  }, [mode, isFallback, handleNewAlerts, updateNodesState, updateCvNodes])
 
   // Initial load effect
   useEffect(() => {
@@ -426,6 +503,10 @@ export function EventProvider({ children }) {
 
     // Correlate with alerts for recent alert state and 24h metrics
     events.forEach((ev) => {
+      // CV camera events are not sensor-node events: a camera must never appear as an (offline) node,
+      // and must not count towards node alert stats. Camera link status lives in `cvNodes`.
+      if (ev.isCv) return
+
       if (!nodeMap.has(ev.nodeId)) {
         nodeMap.set(ev.nodeId, {
           id: ev.nodeId,
@@ -500,6 +581,7 @@ export function EventProvider({ children }) {
     toggleMute,
     loading,
     nodesStatus,
+    cvNodes,
     newAlertIds,
     toasts,
     dismissToast,

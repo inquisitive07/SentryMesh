@@ -13,22 +13,37 @@ Environment variables:
   HEARTBEAT_TIMEOUT              seconds without contact before an online node is marked offline (default 30)
   OFFLINE_CHECK_INTERVAL         seconds between offline sweeps (default 5)
   SENTRYMESH_DB                  path to the SQLite file (default: next to db.py)
+  SENTRYMESH_API_KEY             shared secret for CV HTTP ingest (header X-SentryMesh-Key). If unset, only
+                                 loopback callers may POST /alerts. Start with --host 0.0.0.0 for LAN access.
+  CV_HEARTBEAT_TIMEOUT           seconds without a CV alert/heartbeat before a camera shows offline (default: HEARTBEAT_TIMEOUT)
+  SENTRYMESH_SNAPSHOT_DIR        where CV alert snapshots are stored (default: backend/snapshots)
+
+CV ingest (HTTP, separate from MQTT):
+  POST /alerts        edge CV alert (schema.CVAlertIn); 201 new, 200 duplicate event_uid
+  GET  /ingest/check  auth preflight for the CV publisher
+  POST /cv/heartbeat  CV link status (in memory only; shown as cv_nodes in /health and WS cv_status)
+  GET  /events/{id}/snapshot  stored JPEG of a CV alert
 """
 import asyncio
+import hmac
 import json
 import os
+import sqlite3
 import threading
+import time
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
+from pathlib import Path
 from typing import Literal
 
 import paho.mqtt.client as mqtt
-from fastapi import FastAPI, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
 
 import db
-from schema import Alert, Heartbeat, IntrusionClass, parse_status
+from schema import Alert, CVAlertIn, CVHeartbeatIn, Heartbeat, IntrusionClass, parse_status
 
 BROKER_HOST = os.getenv("MQTT_HOST", "localhost")
 BROKER_PORT = int(os.getenv("MQTT_PORT", "1883"))
@@ -36,6 +51,7 @@ CORS_ORIGINS = [o.strip() for o in os.getenv(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
 HEARTBEAT_TIMEOUT = float(os.getenv("HEARTBEAT_TIMEOUT", "30"))
 OFFLINE_CHECK_INTERVAL = float(os.getenv("OFFLINE_CHECK_INTERVAL", "5"))
+CV_HEARTBEAT_TIMEOUT = float(os.getenv("CV_HEARTBEAT_TIMEOUT", str(HEARTBEAT_TIMEOUT)))
 
 ALERT_TOPIC = "sentrymesh/+/alert"
 HEARTBEAT_TOPIC = "sentrymesh/+/heartbeat"
@@ -47,6 +63,14 @@ lock = threading.Lock()  # sqlite connection is shared by the MQTT thread, HTTP 
 stats = {"received": 0, "stored": 0, "rejected": 0,           # alert messages (unchanged from the baseline)
          "heartbeats": 0, "status_messages": 0, "rejected_other": 0}
 mqtt_state = {"connected": False}
+cv_stats = {"cv_received": 0, "cv_stored": 0, "cv_rejected": 0, "cv_duplicates": 0,
+            "cv_heartbeats": 0}  # HTTP CV ingest only
+cv_nodes: dict[str, dict] = {}  # camera link status, in memory only; touched only on the asyncio loop
+SENSOR_CLASSES = [c.value for c in IntrusionClass]
+CV_CLASSES = ["perimeter_breach"]
+
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+MAX_CV_BODY_BYTES = 3_000_000  # snapshot_b64 is capped at 2.1M chars by the schema; this bounds the whole request
 
 
 # ------------------------------------------------------------------ WebSocket fan-out
@@ -102,6 +126,33 @@ def sweep_stale():
         return db.mark_stale_offline(conn, cutoff)
 
 
+def _cv_view(n: dict) -> dict:
+    return {k: v for k, v in n.items() if not k.startswith("_")}
+
+
+def touch_cv_node(node_id: str, **meta) -> tuple[dict, bool]:
+    """Mark a CV camera online (alert or heartbeat). Returns (view, changed) where changed = new or was offline."""
+    n = cv_nodes.get(node_id)
+    changed = n is None or n["status"] != "online"
+    if n is None:
+        n = cv_nodes[node_id] = {"node_id": node_id, "status": "online", "last_seen": None, "source": "cv"}
+    n.update({k: v for k, v in meta.items() if v is not None})
+    n["status"] = "online"
+    n["last_seen"] = db.utc_now_str()
+    n["_seen"] = time.monotonic()
+    return _cv_view(n), changed
+
+
+def sweep_cv_nodes() -> list[dict]:
+    """Flip cameras with no contact for CV_HEARTBEAT_TIMEOUT to offline. Returns the changed ones."""
+    changed = []
+    for n in cv_nodes.values():
+        if n["status"] == "online" and time.monotonic() - n["_seen"] > CV_HEARTBEAT_TIMEOUT:
+            n["status"] = "offline"
+            changed.append(_cv_view(n))
+    return changed
+
+
 async def offline_watcher():
     """Backstop for nodes that vanish without a Last Will (for example a broker restart or a hung node)."""
     while True:
@@ -110,6 +161,9 @@ async def offline_watcher():
             for node in await asyncio.to_thread(sweep_stale):
                 print(f"[nodes] {node['node_id']} marked offline (no contact for {HEARTBEAT_TIMEOUT:g}s)")
                 await manager.broadcast({"type": "node_status", "data": node})
+            for cam in sweep_cv_nodes():
+                print(f"[cv] {cam['node_id']} marked offline (no contact for {CV_HEARTBEAT_TIMEOUT:g}s)")
+                await manager.broadcast({"type": "cv_status", "data": cam})
         except Exception as e:  # keep the watcher alive no matter what
             print(f"[nodes] offline sweep failed: {e}")
 
@@ -245,11 +299,13 @@ def health():
     return {
         "status": "ok",
         **stats,
+        **cv_stats,
         "mqtt_connected": mqtt_state["connected"],
         "ws_clients": len(manager.clients),
         "nodes_total": nodes["total"],
         "nodes_online": nodes["online"],
         "heartbeat_timeout_s": HEARTBEAT_TIMEOUT,
+        "cv_nodes": [_cv_view(n) for n in cv_nodes.values()],
     }
 
 
@@ -260,12 +316,27 @@ def events(
     offset: int = Query(0, ge=0),
     node_id: str | None = None,
     cls: str | None = Query(None, alias="class"),
+    source: Literal["iot", "cv", "all"] = "all",
 ):
     with lock:
-        rows = db.list_events(conn, limit=limit, node_id=node_id, cls=cls, offset=offset)
-        total = db.count_events(conn, node_id=node_id, cls=cls)
+        rows = db.list_events(conn, limit=limit, node_id=node_id, cls=cls, offset=offset, source=source)
+        total = db.count_events(conn, node_id=node_id, cls=cls, source=source)
     response.headers["X-Total-Count"] = str(total)  # for pagination in the dashboard
     return rows
+
+
+@app.get("/events/{event_id}/snapshot")
+def event_snapshot(event_id: int):
+    """The stored JPEG of a CV alert. No key needed: <img> tags cannot send headers, and ids are not secret on a LAN."""
+    with lock:
+        name = db.get_snapshot_path(conn, event_id)
+    if not name:
+        raise HTTPException(status_code=404, detail="No snapshot for this event")
+    root = _snapshot_dir().resolve()
+    path = (root / name).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise HTTPException(status_code=404, detail="Snapshot file missing")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
 @app.get("/nodes")
@@ -274,14 +345,20 @@ def nodes():
         return db.list_nodes(conn)
 
 
+def _classes_for(source: str) -> list[str]:
+    """Class keys to zero-fill: sensor classes for iot, the CV class for cv, both for all."""
+    return SENSOR_CLASSES if source == "iot" else CV_CLASSES if source == "cv" else SENSOR_CLASSES + CV_CLASSES
+
+
 @app.get("/analytics/summary")
 def analytics_summary(
     hours: int | None = Query(None, ge=1, le=24 * 365, description="look-back window; omit for all time"),
     node_id: str | None = None,
+    source: Literal["iot", "cv", "all"] = "iot",
 ):
     with lock:
-        data = db.summary(conn, hours=hours, node_id=node_id)
-    data["by_class"] = {c.value: data["by_class"].get(c.value, 0) for c in IntrusionClass}  # zero-fill for charts
+        data = db.summary(conn, hours=hours, node_id=node_id, source=source)
+    data["by_class"] = {c: data["by_class"].get(c, 0) for c in _classes_for(source)}  # zero-fill for charts
     return data
 
 
@@ -291,28 +368,147 @@ def analytics_timeseries(
     bucket: Literal["minute", "hour", "day"] = "hour",
     node_id: str | None = None,
     cls: str | None = Query(None, alias="class"),
+    source: Literal["iot", "cv", "all"] = "iot",
 ):
     if db.bucket_count(hours, bucket) > 2000:
         raise HTTPException(status_code=400, detail="Too many buckets for this window; use a larger bucket or a shorter window.")
     with lock:
-        points = db.timeseries(conn, hours=hours, bucket=bucket, node_id=node_id, cls=cls)
+        points = db.timeseries(conn, hours=hours, bucket=bucket, node_id=node_id, cls=cls, source=source)
+    keys = _classes_for(source)
     for p in points:
-        p["by_class"] = {c.value: p["by_class"].get(c.value, 0) for c in IntrusionClass}
+        p["by_class"] = {c: p["by_class"].get(c, 0) for c in keys}
     return {"hours": hours, "bucket": bucket, "points": points}
+
+
+# ------------------------------------------------------------------ CV HTTP ingest
+def _snapshot_dir() -> Path:
+    return Path(os.getenv("SENTRYMESH_SNAPSHOT_DIR", str(Path(__file__).with_name("snapshots"))))
+
+
+def require_ingest_auth(request: Request, x_sentrymesh_key: str | None = Header(default=None)) -> str:
+    """Shared-secret auth for CV ingest. Returns the auth mode ('key' or 'loopback').
+
+    Key configured: missing header -> 401, wrong key -> 403. Key not configured: only loopback callers pass,
+    so an unconfigured server is never open to the LAN."""
+    expected = os.getenv("SENTRYMESH_API_KEY", "")
+    if expected:
+        if not x_sentrymesh_key:
+            raise HTTPException(status_code=401, detail="Missing X-SentryMesh-Key header")
+        if not hmac.compare_digest(x_sentrymesh_key.encode("utf-8"), expected.encode("utf-8")):
+            raise HTTPException(status_code=403, detail="Invalid API key")
+        return "key"
+    host = request.client.host if request.client else ""
+    if host in LOOPBACK_HOSTS:
+        return "loopback"
+    raise HTTPException(
+        status_code=403,
+        detail="SENTRYMESH_API_KEY is not set on the server; only loopback clients are accepted. "
+               "Set the variable and send it as X-SentryMesh-Key.",
+    )
+
+
+def _write_snapshot(event_id: int, data: bytes) -> str:
+    """Atomically write the JPEG and return its filename (relative to the snapshot dir)."""
+    d = _snapshot_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    name = f"{event_id}.jpg"
+    tmp = d / f".{name}.tmp"
+    tmp.write_bytes(data)
+    os.replace(tmp, d / name)
+    return name
+
+
+def _store_cv_alert(alert: CVAlertIn):
+    """Insert the CV event (idempotent on event_uid). Returns (row, duplicate). CV events never touch `nodes`."""
+    with lock:
+        if alert.event_uid:
+            existing = db.get_event_by_uid(conn, alert.event_uid)
+            if existing:
+                return existing, True
+        try:
+            event_id = db.insert_event(
+                conn, alert.node_id, alert.timestamp.isoformat(), alert.cls, alert.confidence, alert.verified,
+                source="cv", reason=alert.reason, metadata=alert.metadata, event_uid=alert.event_uid)
+        except sqlite3.IntegrityError:  # concurrent duplicate that slipped past the lookup
+            existing = db.get_event_by_uid(conn, alert.event_uid) if alert.event_uid else None
+            if existing:
+                return existing, True
+            raise
+        snap = alert.snapshot_bytes()
+        if snap:
+            try:
+                db.set_snapshot_path(conn, event_id, _write_snapshot(event_id, snap))
+            except OSError as e:  # a disk problem must not lose the alert itself
+                print(f"[cv] snapshot write failed for event {event_id}: {e}")
+        return db.get_event(conn, event_id), False
+
+
+@app.get("/ingest/check")
+def ingest_check(request: Request, x_sentrymesh_key: str | None = Header(default=None)):
+    """Auth preflight for the CV publisher: 200 if its key is accepted, 401/403 otherwise."""
+    mode = require_ingest_auth(request, x_sentrymesh_key)
+    return {"ok": True, "auth": mode}
+
+
+@app.post("/alerts")
+async def post_cv_alert(request: Request, x_sentrymesh_key: str | None = Header(default=None)):
+    require_ingest_auth(request, x_sentrymesh_key)
+    cv_stats["cv_received"] += 1
+    body = await request.body()
+    if len(body) > MAX_CV_BODY_BYTES:
+        cv_stats["cv_rejected"] += 1
+        raise HTTPException(status_code=413, detail="Request body too large")
+    try:
+        alert = CVAlertIn.model_validate_json(body)
+    except ValidationError as e:
+        cv_stats["cv_rejected"] += 1
+        print(f"[cv] rejected alert: {e.error_count()} validation error(s)")
+        raise HTTPException(status_code=422, detail=json.loads(e.json(include_url=False, include_context=False)))
+    row, duplicate = await asyncio.to_thread(_store_cv_alert, alert)
+    if duplicate:
+        cv_stats["cv_duplicates"] += 1
+        return JSONResponse({"id": row["id"], "duplicate": True}, status_code=200)
+    cv_stats["cv_stored"] += 1
+    print(f"[cv] stored {alert.node_id} {alert.cls} {alert.confidence:.2f} reason={alert.reason!r}")
+    await manager.broadcast({"type": "alert", "data": row})
+    cam, changed = touch_cv_node(alert.node_id)  # an alert proves the camera link is alive
+    if changed:
+        await manager.broadcast({"type": "cv_status", "data": cam})
+    return JSONResponse({"id": row["id"], "duplicate": False}, status_code=201)
+
+
+@app.post("/cv/heartbeat")
+async def post_cv_heartbeat(request: Request, x_sentrymesh_key: str | None = Header(default=None)):
+    """Link status from the edge publisher. Not stored in SQLite and never creates a sensor node."""
+    require_ingest_auth(request, x_sentrymesh_key)
+    body = await request.body()
+    if len(body) > 4096:
+        raise HTTPException(status_code=413, detail="Request body too large")
+    try:
+        hb = CVHeartbeatIn.model_validate_json(body)
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=json.loads(e.json(include_url=False, include_context=False)))
+    cv_stats["cv_heartbeats"] += 1
+    cam, changed = touch_cv_node(hb.node_id, ip=hb.ip, fps=hb.fps, source_name=hb.source_name, spooled=hb.spooled)
+    if changed:
+        await manager.broadcast({"type": "cv_status", "data": cam})
+    return {"ok": True, "status": cam["status"]}
 
 
 @app.websocket("/ws/alerts")
 async def ws_alerts(ws: WebSocket):
     """Pushes {"type": "alert", "data": <event row>} and {"type": "node_status", "data": <node>} as they happen.
 
-    On connect the client first receives {"type": "snapshot", "data": {"nodes": [...]}}.
+    Also pushes {"type": "cv_status", "data": <camera>} when a CV camera goes online or offline.
+    On connect the client first receives {"type": "snapshot", "data": {"nodes": [...], "cv_nodes": [...]}}.
     Send the text "ping" to receive "pong" (keep-alive).
     """
     await manager.connect(ws)
     try:
         with lock:
             snapshot = db.list_nodes(conn)
-        await ws.send_text(json.dumps({"type": "snapshot", "data": {"nodes": snapshot}}))
+        await ws.send_text(json.dumps({"type": "snapshot", "data": {
+            "nodes": snapshot, "cv_nodes": [_cv_view(n) for n in cv_nodes.values()]}}))
         while True:
             text = await ws.receive_text()
             if text == "ping":

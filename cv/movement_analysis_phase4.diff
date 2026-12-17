@@ -1,0 +1,153 @@
+--- a/cv/movement_analysis.py (line endings shown as LF for review; the real file keeps CRLF)
++++ b/cv/movement_analysis.py
+@@ -24,12 +24,17 @@
+   python movement_analysis.py --source http://192.168.1.5:8080/video --mode inside --recalibrate
+   python movement_analysis.py --source http://192.168.1.5:8080/video
+   python movement_analysis.py --source "C:\\videos\\test.mp4" --headless
++
++Send alerts to the SentryMesh dashboard backend (optional; without --backend-url nothing changes):
++  python movement_analysis.py --source 0 --backend-url http://127.0.0.1:8000
++  python movement_analysis.py --source clip.mp4 --headless --print-events      (show the JSON events, send nothing)
+ """
+ 
+ import argparse
+ import csv
+ import json
+ import os
++import time
+ from collections import defaultdict, deque
+ from datetime import datetime
+ 
+@@ -38,6 +43,7 @@
+ from ultralytics import YOLO
+ 
+ from camera_source import VideoSource, add_source_argument
++from event_publisher import CVEventPublisher, describe_source
+ 
+ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+ 
+@@ -78,6 +84,13 @@
+ parser.add_argument("--calibration", default=DEFAULT_CALIBRATION, help="calibration file to load/save")
+ parser.add_argument("--headless", action="store_true",
+                     help="no video window (needs a saved calibration); useful for video files")
++parser.add_argument("--backend-url", default=os.getenv("SENTRYMESH_BACKEND_URL"),
++                    help="SentryMesh backend, e.g. http://127.0.0.1:8000 (omit = alerts stay local, as before)")
++parser.add_argument("--node-id", default="cam_01", help="camera id reported to the backend (default cam_01)")
++parser.add_argument("--api-key", default=None,
++                    help="backend API key (default: the SENTRYMESH_API_KEY environment variable)")
++parser.add_argument("--print-events", action="store_true",
++                    help="print the JSON event of every alert instead of sending it (dry run)")
+ args = parser.parse_args()
+ 
+ # =====================================================
+@@ -366,6 +379,8 @@
+ on_wall_frames = defaultdict(int)
+ recent_lost_alerts = []     # (foot position, time lost, reason) of alerted people who vanished
+ event_log = []              # last few alert messages for the screen
++track_conf = {}             # track_id -> latest YOLO person confidence (read by raise_alert for the backend)
++track_dwell = {}            # track_id -> seconds near the fence (read by raise_alert for the backend)
+ 
+ # =====================================================
+ # 7. LOGGING (one CSV per session + alert snapshots)
+@@ -382,6 +397,24 @@
+ last_log_time = {}
+ 
+ 
++# Optional link to the SentryMesh backend (HTTP). Never blocks the video loop; undelivered alerts are spooled to
++# cv/logs/unsent_alerts.jsonl and replayed when the backend is reachable again.
++publisher = None
++SOURCE_NAME = describe_source(source.spec)    # no credentials / local folders
++if args.print_events or args.backend_url:
++    publisher = CVEventPublisher(args.backend_url or "http://127.0.0.1:8000", node_id=args.node_id,
++                                 api_key=args.api_key, dry_run=args.print_events)
++    publisher.set_status(source_name=SOURCE_NAME)
++    if args.print_events:
++        print("[cv-pub] --print-events: alert events are printed, nothing is sent")
++    else:
++        backend_ok, backend_msg = publisher.check_backend()
++        print(f"[cv-pub] {backend_msg}" if backend_ok else
++              f"[cv-pub] WARNING: {backend_msg}\n"
++              f"         Monitoring continues; alerts are spooled and sent once the backend is reachable.")
++else:
++    print("[cv-pub] no --backend-url: alerts stay local (CSV + snapshots only)")
++
+ last_alert_time = {}        # (track_id, reason) -> when it was last announced
+ 
+ 
+@@ -402,8 +435,15 @@
+     cv2.rectangle(snap, (x1, y1), (x2, y2), (0, 0, 255), 3)
+     cv2.putText(snap, f"{reason} {datetime.now():%H:%M:%S}", (10, frame_h - 15),
+                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+-    name = f"{SESSION}_id{track_id}_{reason.split()[0].lower()}.jpg"
+-    cv2.imwrite(os.path.join(LOG_DIR, "alerts", name), snap)
++    # Time suffix: a later alert for the same person/reason must not overwrite the snapshot of an earlier
++    # one that may still be waiting in the backend spool.
++    name = f"{SESSION}_id{track_id}_{reason.split()[0].lower()}_{datetime.now():%H%M%S}.jpg"
++    snap_path = os.path.join(LOG_DIR, "alerts", name)
++    saved = cv2.imwrite(snap_path, snap)
++    if publisher is not None:
++        publisher.publish_alert(track_id=track_id, reason=reason, person_confidence=track_conf.get(track_id),
++                                mode=MODE, dwell_seconds=track_dwell.get(track_id, 0.0),
++                                snapshot_path=snap_path if saved else None, source_name=SOURCE_NAME)
+ 
+ 
+ def draw_panel(frame, x, y, width, height, color):
+@@ -448,10 +488,16 @@
+         raise SystemExit("Camera stopped after calibration.")
+ monitoring_start = source.now()
+ seen_ids = set()
++fps_frames, fps_t0 = 0, time.monotonic()
+ 
+ try:
+     while True:
+         current_time = source.now() - monitoring_start
++        if publisher is not None:                       # processing speed, shown on the dashboard heartbeat
++            fps_frames += 1
++            if time.monotonic() - fps_t0 >= 2.0:
++                publisher.set_status(fps=fps_frames / (time.monotonic() - fps_t0))
++                fps_frames, fps_t0 = 0, time.monotonic()
+ 
+         results = model.track(frame, persist=True, tracker="bytetrack.yaml", classes=[0],
+                               conf=0.4, imgsz=640, verbose=False)
+@@ -468,8 +514,9 @@
+                 continue
+             boxes = result.boxes.xyxy.cpu().numpy()
+             ids = result.boxes.id.int().cpu().tolist()
++            confs = result.boxes.conf.cpu().tolist()
+ 
+-            for box, track_id in zip(boxes, ids):
++            for box, track_id, person_conf in zip(boxes, ids, confs):
+                 visible_ids.add(track_id)
+                 last_seen[track_id] = current_time
+                 x1, y1, x2, y2 = map(int, box)
+@@ -511,6 +558,8 @@
+                     elif distance > EXIT_DISTANCE_PX:
+                         near_since.pop(track_id, None)
+                 dwell_time = current_time - near_since[track_id] if track_id in near_since else 0
++                track_conf[track_id] = person_conf
++                track_dwell[track_id] = dwell_time
+ 
+                 signed_distance = signed_fence_distance(foot)
+ 
+@@ -631,7 +680,8 @@
+                 if alert_reason.get(track_id):
+                     recent_lost_alerts.append((last_foot[track_id], current_time, alert_reason[track_id]))
+                 for store in (near_since, distance_history, position_history, zone_states, zone_candidates,
+-                              alert_reason, strip_birth, on_wall_frames, last_seen, last_foot, last_log_time):
++                              alert_reason, strip_birth, on_wall_frames, last_seen, last_foot, last_log_time,
++                              track_conf, track_dwell):
+                     store.pop(track_id, None)
+                 seen_ids.discard(track_id)
+ 
+@@ -678,5 +728,10 @@
+     if not args.headless:
+         cv2.destroyAllWindows()
+     log_file.close()
++    if publisher is not None:
++        publisher.close()          # anything undelivered stays in cv/logs/unsent_alerts.jsonl
++        if not args.print_events:
++            print(f"[cv-pub] sent={publisher.stats['sent']} spooled={publisher.stats['spooled']} "
++                  f"rejected={publisher.stats['rejected']}")
+     print("\nSentryMesh monitoring stopped.")
+     print(f"Data saved to: {CSV_FILE}")
+\ No newline at end of file

@@ -1,5 +1,5 @@
 import React from 'react'
-import { ClassBadge, VerificationBadge } from './StatusBadge'
+import { ClassBadge, VerificationBadge, SourceBadge } from './StatusBadge'
 import ConfidenceBar from './ConfidenceBar'
 import { formatTime, formatRelativeTime } from '../utils/time'
 import { ChevronRight, ShieldAlert, Sparkles } from 'lucide-react'
@@ -30,7 +30,7 @@ export default function AlertsTable({
         </div>
         <p className="text-sm font-semibold text-slate-300">{emptyMessage}</p>
         <p className="text-xs text-slate-500 mt-1">
-          Sensors are monitoring fence vibration, acoustics, and cloud CCTV streams.
+          Sensors are monitoring fence vibration and acoustics; the camera is watching for crossings.
         </p>
       </div>
     )
@@ -45,7 +45,7 @@ export default function AlertsTable({
             <th className="py-3 px-4">Node</th>
             <th className="py-3 px-4">Classification</th>
             <th className="py-3 px-4 min-w-[130px]">Confidence</th>
-            <th className="py-3 px-4">Verification</th>
+            <th className="py-3 px-4">Verification / Source</th>
             <th className="py-3 px-3 text-right"></th>
           </tr>
         </thead>
@@ -87,9 +87,14 @@ export default function AlertsTable({
                   </span>
                 </td>
 
-                {/* Classification badge */}
+                {/* Classification badge (CV rows also show which rule fired) */}
                 <td className="py-3 px-4 whitespace-nowrap">
                   <ClassBadge cls={ev.class} size="sm" />
+                  {ev.isCv && ev.reason && (
+                    <div className="text-[10px] text-slate-400 mt-1 max-w-[220px] truncate" title={ev.reason}>
+                      {ev.reason}
+                    </div>
+                  )}
                 </td>
 
                 {/* Confidence Bar */}
@@ -101,7 +106,19 @@ export default function AlertsTable({
 
                 {/* Verification Badge */}
                 <td className="py-3 px-4 whitespace-nowrap">
-                  <VerificationBadge verified={ev.verified} size="sm" />
+                  {ev.isCv ? (
+                    // CV alerts are not sensor alerts waiting for CCTV confirmation, so no "Unverified – sensors only"
+                    <div className="flex flex-col items-start gap-1">
+                      <SourceBadge source="cv" size="sm" />
+                      {ev.replayed && (
+                        <span className="text-[10px] text-amber-400/90" title="Re-sent from the camera's offline spool">
+                          replayed
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <VerificationBadge verified={ev.verified} size="sm" />
+                  )}
                 </td>
 
                 {/* Action Arrow */}
