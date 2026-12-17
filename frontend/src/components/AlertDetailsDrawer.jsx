@@ -39,7 +39,7 @@ function CvField({ label, children }) {
   )
 }
 
-// Replaces the verification box and the "Trimodal Sensor Breakdown" for camera alerts.
+// Replaces the verification box and the "Sensor Breakdown" for camera alerts.
 function CvDetails({ event }) {
   return (
     <>
@@ -186,14 +186,14 @@ export function AlertDetailsContent({ event, showFullPageLink = true }) {
       {event.isCv ? (
         <CvDetails event={event} />
       ) : (
-      /* Trimodal Sensor Breakdown (sensor alerts only) */
+      /* Sensor Breakdown (sensor alerts only) */
       <div className="p-4 bg-slate-900/90 rounded-xl border border-slate-800 space-y-3.5">
         <div className="flex items-center justify-between border-b border-slate-800 pb-2">
           <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
             <Layers className="w-4 h-4 text-cyan-400" />
-            Trimodal Sensor Breakdown
+            Sensor Breakdown
           </h4>
-          <span className="text-[10px] text-slate-500 font-mono">Edge + Cloud Fusion</span>
+          <span className="text-[10px] text-slate-500 font-mono">Edge + Camera Fusion</span>
         </div>
 
         {/* 1. Seismic Sensor */}
@@ -227,7 +227,7 @@ export function AlertDetailsContent({ event, showFullPageLink = true }) {
           <div className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
               <Video className="w-3.5 h-3.5 text-purple-400" />
-              <span className="text-slate-300 font-medium">Cloud CCTV Video Analysis</span>
+              <span className="text-slate-300 font-medium">CCTV (camera laptop) Video Analysis</span>
             </div>
             {event.cctvClass && (
               <span className="text-[10px] font-mono text-purple-300 bg-purple-950/60 px-1.5 py-0.5 rounded border border-purple-500/30">
@@ -343,7 +343,7 @@ export default function AlertDetailsDrawer({
                 <span className="text-xs font-mono text-cyan-400">#{event.id}</span>
               </h2>
               <p className="text-xs text-slate-400">
-                {event.isCv ? 'Camera event telemetry & snapshot' : 'Node event telemetry & trimodal analysis'}
+                {event.isCv ? 'Camera event telemetry & snapshot' : 'Node event telemetry & acoustic + seismic analysis'}
               </p>
             </div>
             <button

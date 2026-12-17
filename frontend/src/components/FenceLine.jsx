@@ -89,7 +89,7 @@ export default function FenceLine({
             Physical Fence-Line Perimeter Schematic
           </h2>
           <p className="text-xs text-slate-400">
-            Trimodal seismic & acoustic sensors spaced along fence barrier. Click any node to filter alerts.
+            Acoustic + seismic sensor nodes spaced along fence barrier. Click any node to filter alerts.
           </p>
         </div>
 

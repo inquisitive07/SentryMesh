@@ -209,7 +209,8 @@ V1 = v2_cfg(baseline_window_s=None, consistency_share=None)
 def test_v1_config_keeps_v2_switches_off():
     import hashlib
     frozen = SIM_DIR / "evaluation" / "frozen_config.yaml"
-    assert hashlib.sha256(frozen.read_bytes()).hexdigest()[:12] == "45525c7a0a79"   # v1 untouched
+    # v1 untouched; hash with CRLF normalised to LF so it is the same on Windows and Linux checkouts
+    assert hashlib.sha256(frozen.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12] == "25b0fe439d56"
     v1 = yaml.safe_load(open(frozen, encoding="utf-8"))["correlator"]["weather"]
     assert "baseline_window_s" not in v1 and "consistency_share" not in v1
     f = Feed(rect_cfg(yaml.safe_load(open(frozen, encoding="utf-8"))))
