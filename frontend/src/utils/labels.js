@@ -158,11 +158,11 @@ export const TIPS = {
   consistency:
     "Share of the last 5 sensor windows (2.5 s) whose top class was the same as this alert. High = a steady signal, not a one-off blip.",
   visuallyVerified:
-    'Only when the backend linked this alert to a CV Camera event: the camera covers the node, both happened within ±10 s, and the camera can see this activity (walk/run, climbing). Digging and vehicles cannot be verified by camera.',
+    'Only when the backend linked this alert to a CV Camera event: the camera covers the node, both happened within ±10 s,.',
   simVerified:
     "Simulated nodes: the simulator's camera model decides, not a real camera.",
   cvAgreement:
-    'Whether the CV Camera saw the same thing: "Agreed" means a linked camera event. Otherwise the reason it could not verify.',
+    '"confirmed" when this alert is linked to a CV Camera event, otherwise "not confirmed".',
   activeNow: 'Sensor alerts (not normal/noise) in the last 5 minutes.',
   minConfidence: 'Hide alerts whose model probability is below this value.',
 }

@@ -29,7 +29,7 @@ export function exportAlertsToCsv(events, filename = null) {
         ? `Visually verified (${ev.cvNodeId} event ${ev.cvEventId}: ${ev.cvReason})`
         : ev.simulatedVerified
           ? 'Verified (simulated camera)'
-          : `Not visually verified (${ev.notVerifiedReason})`
+          : 'Not visually verified'
     const latency = calculateLatency(ev.timestamp, ev.receivedAt) || 'N/A'
     
     return [

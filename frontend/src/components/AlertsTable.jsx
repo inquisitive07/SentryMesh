@@ -134,11 +134,6 @@ export default function AlertsTable({
                         {ev.cvNodeLabel}: {ev.cvReason}
                       </span>
                     )}
-                    {!ev.isCv && !ev.verified && ev.notVerifiedReason && (
-                      <span className="text-[11px] text-slate-500 max-w-[220px] truncate" title={ev.notVerifiedReason}>
-                        {ev.notVerifiedReason}
-                      </span>
-                    )}
                     {ev.isCv && ev.linkedEventIds.length > 0 && (
                       <span className="text-[11px] text-emerald-400/90">
                         verified alert {ev.linkedEventIds.map((id) => `#${id}`).join(', ')}

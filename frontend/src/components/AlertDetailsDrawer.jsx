@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { X, ShieldCheck, ShieldAlert, Video, Clock, Layers, ArrowUpRight, Camera, ImageOff, Info } from 'lucide-react'
+import { X, ShieldCheck, Video, Clock, Layers, ArrowUpRight, Camera, ImageOff, Info } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { ClassBadge, SourceBadge } from './StatusBadge'
 import ConfidenceBar from './ConfidenceBar'
@@ -115,14 +115,6 @@ function CvDetails({ event }) {
   )
 }
 
-const AGREEMENT_LABEL = {
-  agreed: 'Agreed',
-  no_cv_event: 'No CV event',
-  no_camera: 'No camera',
-  not_visual: 'Not visual',
-  simulated: 'Simulated camera',
-}
-
 function VerificationBox({ event }) {
   if (event.visuallyVerified) {
     return (
@@ -163,18 +155,8 @@ function VerificationBox({ event }) {
       </div>
     )
   }
-  return (
-    <div className="p-4 rounded-xl border bg-amber-950/20 border-amber-500/30 text-amber-100">
-      <div className="flex items-center gap-2 font-semibold text-sm mb-1.5">
-        <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0" />
-        <span>Not visually verified</span>
-        <InfoTip text={TIPS.visuallyVerified} />
-      </div>
-      <p className="text-xs text-slate-300 leading-relaxed">
-        Reason: {event.notVerifiedReason}. The alert is based on the node's acoustic + seismic sensors only.
-      </p>
-    </div>
-  )
+  // Not verified: the status is shown once, in the top status box
+  return null
 }
 
 function BreakdownRow({ label, hint, tip, children }) {
@@ -194,6 +176,7 @@ function BreakdownRow({ label, hint, tip, children }) {
 
 // model_prob, consistency and cv_agreement, shown separately (no merged formula). See frontend/README.md.
 function ConfidenceBreakdown({ event }) {
+  const cameraConfirmed = event.visuallyVerified || event.simulatedVerified
   return (
     <div className="p-4 bg-slate-900/90 rounded-xl border border-slate-800 space-y-3.5" data-testid="confidence-breakdown">
       <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -217,19 +200,15 @@ function ConfidenceBreakdown({ event }) {
         <ConfidenceBar value={event.consistency} showValue={false} size="md" />
       )}
 
-      <BreakdownRow
-        label="Camera agreement"
-        tip={TIPS.cvAgreement}
-        hint={event.visuallyVerified ? 'Linked to a CV Camera event (evidence above).' : event.notVerifiedReason}
-      >
+      <BreakdownRow label="Camera" tip={TIPS.cvAgreement}>
         <span
           className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
-            event.cvAgreement === 'agreed' || (event.cvAgreement === 'simulated' && event.verified)
+            cameraConfirmed
               ? 'text-emerald-300 bg-emerald-950/60 border-emerald-500/30'
               : 'text-amber-300 bg-amber-950/40 border-amber-500/30'
           }`}
         >
-          {AGREEMENT_LABEL[event.cvAgreement] || 'Not checked'}
+          {cameraConfirmed ? 'confirmed' : 'not confirmed'}
         </span>
       </BreakdownRow>
 
@@ -244,8 +223,7 @@ function ConfidenceBreakdown({ event }) {
         </p>
         <p>
           "Detected" uses the threat score (1 - probability of normal/noise, at least 50%). "Visually verified" needs a
-          CV Camera event from a camera covering this node within ±10 s; only walk/run (any person event) and
-          climbing/cutting (a climbing event) can be verified. Digging and vehicles cannot be seen by the camera rules.
+          CV Camera event from a camera covering this node within ±10 s.
         </p>
       </div>
     </div>

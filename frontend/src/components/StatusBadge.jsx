@@ -19,7 +19,7 @@ export function ClassBadge({ cls, size = 'md' }) {
 /**
  * Visual verification of one alert (normalized event). Green "Visually verified" ONLY when the sensor alert is linked
  * to a CV Camera event (event.visuallyVerified); sim_* nodes may show "Verified (simulated camera)". Everything else
- * is "Not visually verified" with the reason. CV Camera events show "CV Camera detection".
+ * is "Not visually verified" (no reason shown). CV Camera events show "CV Camera detection".
  */
 export function VerificationBadge({ event, size = 'md' }) {
   if (!event) return null
@@ -70,7 +70,6 @@ export function VerificationBadge({ event, size = 'md' }) {
       className={`inline-flex items-center gap-1.5 font-medium rounded-full ${sizeClasses} ${
         amber ? 'bg-amber-950/40 text-amber-300 border border-amber-500/30' : 'bg-slate-900 text-slate-400 border border-slate-700'
       }`}
-      title={`Not visually verified: ${event.notVerifiedReason}`}
     >
       <ShieldAlert className={`${icon} ${amber ? 'text-amber-400' : 'text-slate-500'}`} />
       <span>Not visually verified</span>
