@@ -59,6 +59,10 @@ at 4 kHz over USB. This script:
      sentrymesh/<node>/control (MQTT). The next --calib-s seconds become the new calibration.
  18. --diag: each line also shows mic dBFS, piezo ratio over its baseline, impulse count, piezo mid level and the
      footstep rule's impacts in the last 3 s, so "why is nothing detected" can be read off live.
+ 19. Group display (Phase 5e, device model only): raw class probabilities averaged over the last 9 sound windows
+     (5 s; reset on a quiet window), summed into background / person / tool (dig + cut) / vehicle; shown as
+     "group tool 72%" or "group type unclear (tool 45%)" when the top group is under 0.6. Mic alerts add "group"
+     (or "unclear") and "group_conf". Display only: alert class, gate and threat score unchanged.
 
 Run (broker + backend + dashboard running, Serial Monitor CLOSED):
     python live_mic_bridge.py --port COM12
@@ -208,6 +212,38 @@ class ProbaSmoother:
     def __call__(self, proba):
         self.hist.append(np.asarray(proba, dtype=float))
         return np.mean(self.hist, axis=0)
+
+
+GROUP_OF_CODE = {"normal_noise": "background", "walk_run": "person", "digging": "tool", "climbing_cutting": "tool",
+                 "vehicle": "vehicle"}     # = phase5e.GROUP_OF_CODE (test_phase5e checks the offline helpers)
+GROUP_ABSTAIN = 0.6
+
+
+class GroupDisplay:
+    """4-class display (19): mean of the raw class probabilities over the last k sound windows (5 s), summed per
+    group (background / person / tool = dig + cut / vehicle). 'type unclear' when the top group is under 0.6.
+    reset() on a quiet window (like the smoother). Display only: the alert gate and the threat score are unchanged."""
+    GROUPS = ["background", "person", "tool", "vehicle"]
+
+    def __init__(self, classes, k=9, thr=GROUP_ABSTAIN):
+        self.hist = deque(maxlen=k)
+        self.thr = thr
+        self.M = np.zeros((len(classes), 4))
+        for i, c in enumerate(classes):
+            self.M[i, self.GROUPS.index(GROUP_OF_CODE[c])] = 1.0
+
+    def reset(self):
+        self.hist.clear()
+
+    def __call__(self, proba):
+        self.hist.append(np.asarray(proba, dtype=float))
+        g = np.mean(self.hist, axis=0) @ self.M
+        k = int(g.argmax())
+        return self.GROUPS[k], float(g[k]), bool(g[k] >= self.thr)
+
+    @staticmethod
+    def text(group, conf, sure):
+        return f"{group} {conf:.0%}" if sure else f"type unclear ({group} {conf:.0%})"
 
 
 class PiezoAnalyzer:
@@ -411,6 +447,10 @@ def main():
     smoother = ProbaSmoother(bundle.get("smooth", 1))
     if bundle.get("smooth"):
         print(f"Smoothing: class probabilities averaged over the last {bundle['smooth']} sound windows")
+    groups = GroupDisplay(classes) if all(c in GROUP_OF_CODE for c in classes) and "digging" in classes else None
+    if groups:
+        print("Group display: background / person / tool / vehicle over the last 5 s of sound "
+              f"('type unclear' under {GROUP_ABSTAIN:.0%}); alerts and threat unchanged")
     piezo_an = PiezoAnalyzer(None if a.no_piezo_model else ROOT / "models" / "piezo_sim.joblib")
     print("Piezo: rule-based vibration detector" + (" + simulation-trained piezo classifier (not field-validated)"
                                                     if piezo_an.model is not None else " only (no piezo model)"))
@@ -522,12 +562,17 @@ def main():
                 cls, conf, tag = NOISE, 1.0, "quiet"
                 threat = 0.0
                 smoother.reset()
+                if groups:
+                    groups.reset()
+                grp = ("background", 1.0, True) if groups else None
             else:
                 feats = acoustic_features(x)[None, :]
-                proba = smoother(sum(wt * m.predict_proba(feats) for _, m, wt in bundle["models"])[0])
+                raw = sum(wt * m.predict_proba(feats) for _, m, wt in bundle["models"])[0]
+                proba = smoother(raw)
                 k = int(proba.argmax())
                 cls, conf, tag = classes[k], float(proba[k]), "sound"
                 threat = threat_score(proba, list(classes))
+                grp = groups(raw) if groups else None
 
             link = udp.stats.summary() if udp else None
             if pub and not a.no_telemetry:
@@ -548,6 +593,8 @@ def main():
             thr = "THREAT  -- " if threat is None else f"THREAT {threat:4.0%}"
             line = (f"{now}  loud {rms / baseline:5.1f}x  {tag:5s}  {thr}  mic {LABELS[cls]:17s} {conf:4.0%}  "
                     f"vib {vib:9s} {vc}")
+            if grp and tag == "sound":
+                line += f"  group {GroupDisplay.text(*grp)}"
             if link:
                 jit = "--" if link["jitter_ms"] is None else f"{link['jitter_ms']:.0f}"
                 line += f"  link loss {link['loss_pct']:.1f}% jit {jit}ms"
@@ -565,6 +612,8 @@ def main():
                           "class": cls, "confidence": round(conf, 2), "verified": False, "source": "mic",
                           "vibration": pz["level"], "vib_class": pz["vib_class"], "vib_conf": pz["vib_conf"],
                           "threat": None if threat is None else round(threat, 2)}
+                if grp:      # extra fields (the backend ignores them)
+                    packet.update(group=grp[0] if grp[2] else "unclear", group_conf=round(grp[1], 2))
                 line += "   >>> ALERT"
             elif step and time.time() - last_alert.get(WALK, 0) > a.cooldown:
                 last_alert[WALK] = time.time()
