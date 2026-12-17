@@ -139,7 +139,7 @@ export default function Dashboard() {
             Perimeter Security Operations
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            Live fused telemetry from ESP32 seismic/acoustic edge nodes and cloud CCTV computer vision.
+            Live fused telemetry from ESP32 seismic/acoustic edge nodes and CCTV (camera laptop) computer vision.
           </p>
           <div className="mt-2.5">
             <CameraStatus cameras={cvNodes} />
@@ -191,7 +191,7 @@ export default function Dashboard() {
         <StatCard
           title="Verified Intrusions"
           value={`${metrics.verifiedPct}%`}
-          subtitle="Confirmed by cloud CCTV"
+          subtitle="Confirmed by CCTV (camera laptop)"
           icon={ShieldCheck}
           variant="success"
           loading={loading}

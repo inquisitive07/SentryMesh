@@ -63,7 +63,7 @@ export default function AlertDetails() {
         <p className="text-xs text-slate-400 mt-1">
           {event.isCv
             ? `Computer-vision perimeter breach record from ${event.nodeLabel}`
-            : `Trimodal perimeter intrusion record captured at ${event.nodeLabel}`}
+            : `Acoustic + seismic perimeter intrusion record captured at ${event.nodeLabel}`}
         </p>
       </div>
 

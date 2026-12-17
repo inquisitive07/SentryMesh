@@ -11,6 +11,13 @@ from evaluation.runner import (EXPERIMENTS, FROZEN, apply_setting, confusion, lo
                                run_job, site_config)
 from evaluation.stats import fmt_ci, mean_ci, t975
 
+def normalised_sha(p) -> str:
+    """sha256[:12] of a file with CRLF -> LF, so frozen-config checks pass on Windows and Linux checkouts."""
+    import hashlib
+    from pathlib import Path
+    return hashlib.sha256(Path(p).read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12]
+
+
 L = 200.0
 
 
@@ -293,7 +300,7 @@ def test_config_v2_paths_and_only_correlator_weather_differs():
     assert out_root("tuning", False) == EVAL_DIR / "results_tuning"
     assert out_root("evaluation", False, "v2") == EVAL_DIR / "results_v2"
     assert out_root("tuning", True, "v2") == EVAL_DIR / "results_v2_tuning"
-    assert file_sha(FROZEN_BY_VERSION["v1"]) == "45525c7a0a79"
+    assert normalised_sha(FROZEN_BY_VERSION["v1"]) == "25b0fe439d56"
     v1, v2 = (load_yaml(FROZEN_BY_VERSION[k]) for k in ("v1", "v2"))
     w2 = v2["correlator"]["weather"]
     assert {k: w2.pop(k) for k in ("baseline_window_s", "consistency_share")} == \
@@ -334,7 +341,7 @@ def test_v1_vs_v2_comparison_table_from_result_files(tmp_path, monkeypatch):
                     "modes": {k: m for k in ("raw", "alerts_only", "alerts_telemetry", "alerts_only_watch",
                                              "alerts_telemetry_watch")}}), encoding="utf-8")
     md = compare_v2.build_comparison([101, 102])
-    assert "v1: config 45525c7a0a79, simulated at git abcv1" in md and "simulated at git abcv2" in md
+    assert f"v1: config {file_sha(FROZEN_BY_VERSION['v1'])}, simulated at git abcv1" in md and "simulated at git abcv2" in md
     line = next(l for l in md.splitlines() if l.startswith("| detection, confirmed"))
     assert [c.strip(" |") for c in line.split(" | ")[1:5]] == ["1.00 ± 0.00", "0.00 ± 0.00"] * 2
     med = next(l for l in md.splitlines() if l.startswith("| walker confirmation delay, median"))
@@ -408,8 +415,8 @@ def test_measured_classifier_replaces_only_the_confusion_matrix(tmp_path, monkey
 def test_config_v3_only_adds_baseline_freeze_and_v1_v2_unchanged():
     from evaluation.run_all import out_root, seeds_for
     from evaluation.runner import EVAL_DIR, FROZEN_BY_VERSION, file_sha
-    assert file_sha(FROZEN_BY_VERSION["v1"]) == "45525c7a0a79"
-    assert file_sha(FROZEN_BY_VERSION["v2"]) == "3f3f8636504f"
+    assert normalised_sha(FROZEN_BY_VERSION["v1"]) == "25b0fe439d56"
+    assert normalised_sha(FROZEN_BY_VERSION["v2"]) == "8c575d280883"
     v1, v3 = (load_yaml(FROZEN_BY_VERSION[k]) for k in ("v1", "v3"))
     w3 = v3["correlator"]["weather"]
     assert {k: w3.pop(k) for k in ("baseline_window_s", "baseline_freeze_s")} == \

@@ -24,7 +24,7 @@ export function VerificationBadge({ verified, size = 'md' }) {
     return (
       <span
         className={`inline-flex items-center gap-1.5 font-medium rounded-full bg-emerald-950/60 text-emerald-300 border border-emerald-500/30 ${sizeClasses}`}
-        title="Verified by Cloud CCTV computer vision analysis"
+        title="Verified by CCTV (camera laptop) computer vision analysis"
       >
         <ShieldCheck className={isSmall ? 'w-3 h-3 text-emerald-400' : 'w-3.5 h-3.5 text-emerald-400'} />
         <span>Verified by CCTV</span>

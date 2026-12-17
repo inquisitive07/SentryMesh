@@ -46,7 +46,7 @@ export default function Navbar() {
                   </span>
                 </span>
                 <span className="hidden md:inline-block text-xs text-slate-400 tracking-tight">
-                  Trimodal Perimeter Intrusion Detection
+                  Acoustic + Seismic Perimeter Intrusion Detection
                 </span>
               </div>
             </NavLink>
