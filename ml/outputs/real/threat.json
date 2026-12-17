@@ -2,45 +2,45 @@
  "data_hash": "d2343da2c17c",
  "results": {
   "LORO": {
-   "auc": 0.8559120724626327,
+   "auc": 0.8524125556048855,
    "t0.5": {
-    "win_acc": 0.8541162227602905,
-    "threat_windows_detected": 0.9268104776579353,
-    "noise_windows_false": 0.4124293785310734
+    "win_acc": 0.8401937046004843,
+    "threat_windows_detected": 0.9129429892141756,
+    "noise_windows_false": 0.4265536723163842
    },
    "t0.6": {
-    "win_acc": 0.8280871670702179,
-    "threat_windows_detected": 0.8767334360554699,
-    "noise_windows_false": 0.3502824858757062
+    "win_acc": 0.8177966101694916,
+    "threat_windows_detected": 0.862095531587057,
+    "noise_windows_false": 0.3446327683615819
    },
    "t0.7": {
-    "win_acc": 0.7832929782082324,
-    "threat_windows_detected": 0.7981510015408321,
-    "noise_windows_false": 0.2711864406779661
+    "win_acc": 0.7778450363196125,
+    "threat_windows_detected": 0.7865947611710323,
+    "noise_windows_false": 0.2542372881355932
    },
    "take": {
-    "acc": 0.9285714285714286,
-    "threat_takes_detected": 1.0,
+    "acc": 0.9107142857142857,
+    "threat_takes_detected": 0.9772727272727273,
     "noise_takes_false": 0.3333333333333333,
     "n_threat": 44,
     "n_noise": 12
    }
   },
   "spotA->B": {
-   "auc": 0.8244017306068441,
+   "auc": 0.8101773262646574,
    "t0.5": {
-    "win_acc": 0.8401937046004843,
-    "threat_windows_detected": 0.9221879815100154,
-    "noise_windows_false": 0.4604519774011299
+    "win_acc": 0.8208232445520581,
+    "threat_windows_detected": 0.8751926040061633,
+    "noise_windows_false": 0.3785310734463277
    },
    "t0.6": {
-    "win_acc": 0.8050847457627118,
-    "threat_windows_detected": 0.8420647149460708,
-    "noise_windows_false": 0.3305084745762712
+    "win_acc": 0.7766343825665859,
+    "threat_windows_detected": 0.7950693374422187,
+    "noise_windows_false": 0.2909604519774011
    },
    "t0.7": {
-    "win_acc": 0.7512106537530266,
-    "threat_windows_detected": 0.7388289676425269,
+    "win_acc": 0.7039951573849879,
+    "threat_windows_detected": 0.6787365177195686,
     "noise_windows_false": 0.2033898305084746
    },
    "take": {
@@ -52,21 +52,21 @@
    }
   },
   "spotB->A": {
-   "auc": 0.8764548675493806,
+   "auc": 0.8655123484195589,
    "t0.5": {
-    "win_acc": 0.8365617433414043,
-    "threat_windows_detected": 0.8852080123266564,
-    "noise_windows_false": 0.3418079096045198
+    "win_acc": 0.8311138014527845,
+    "threat_windows_detected": 0.8775038520801233,
+    "noise_windows_false": 0.3389830508474576
    },
    "t0.6": {
-    "win_acc": 0.7984261501210653,
-    "threat_windows_detected": 0.8112480739599384,
-    "noise_windows_false": 0.24858757062146894
+    "win_acc": 0.7875302663438256,
+    "threat_windows_detected": 0.800462249614792,
+    "noise_windows_false": 0.2598870056497175
    },
    "t0.7": {
-    "win_acc": 0.7276029055690073,
-    "threat_windows_detected": 0.6918335901386748,
-    "noise_windows_false": 0.14124293785310735
+    "win_acc": 0.7088377723970944,
+    "threat_windows_detected": 0.6733436055469953,
+    "noise_windows_false": 0.16101694915254236
    },
    "take": {
     "acc": 0.9285714285714286,

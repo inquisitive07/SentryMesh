@@ -232,9 +232,15 @@ d2343da2c17c) -> `outputs/real/threat.json`. Threat = any of the 4 intrusion cla
 
 | Split | AUC | threshold 0.5: threat windows detected / noise windows flagged | 0.7: detected / flagged | takes (>= 50% windows >= 0.5): threat detected / noise flagged |
 |---|---|---|---|---|
-| leave-one-round-out | 0.86 | 0.93 / 0.41 | 0.80 / 0.27 | 1.00 / 0.33 (44 threat, 12 noise takes) |
-| spot A -> spot B | 0.82 | 0.92 / 0.46 | 0.74 / 0.20 | 1.00 / 0.33 (22 / 6) |
-| spot B -> spot A | 0.88 | 0.89 / 0.34 | 0.69 / 0.14 | 1.00 / 0.33 (22 / 6) |
+| leave-one-round-out | 0.85 | 0.91 / 0.43 | 0.79 / 0.25 | 0.98 / 0.33 (43/44 threat, 4/12 noise takes flagged) |
+| spot A -> spot B | 0.81 | 0.88 / 0.38 | 0.68 / 0.20 | 1.00 / 0.33 (22 / 6) |
+| spot B -> spot A | 0.87 | 0.88 / 0.34 | 0.67 / 0.16 | 1.00 / 0.33 (22 / 6) |
+
+Re-run 2026-12-17 (to save the held-out scores, `outputs/real/threat_scores.npz`, for the report figures): the
+script is deterministic now (two runs identical), but it did not reproduce the earlier `threat.json` (LORO AUC 0.86,
+windows 0.93 / 0.41, takes 44/44), probably an earlier code/ESC state; differences are within the ~0.04 mixing
+spread seen in 5d. The table above is the reproducible run. Intrusion-vs-background accuracy at 0.5 (LORO): 0.84
+per window, 0.91 per recording. Report figures: `outputs/real/figures/` (`make_figures_report.py`).
 
 So "is something there" is much more reliable than "what is it" (5-class window accuracy 0.39-0.49 above), but
 about a third of noise windows still score >= 0.5: the score is shown with the alert, not used to raise alerts.

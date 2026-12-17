@@ -17,7 +17,7 @@ def main():
     splits = {"LORO": [(r, rnd != r, rnd == r) for r in R.ROUNDS],
               "spotA->B": [("", np.isin(rnd, R.MORNING), np.isin(rnd, R.AFTERNOON))],
               "spotB->A": [("", np.isin(rnd, R.AFTERNOON), np.isin(rnd, R.MORNING))]}
-    out = {}
+    out, saved = {}, {}
     for sn, sp in splits.items():
         P = np.zeros((len(y), 5)); te_all = np.zeros(len(y), bool)
         for _, tr, te in sp:
@@ -40,8 +40,12 @@ def main():
         res["take"] = dict(acc=float(np.mean(pt == yt)), threat_takes_detected=float(np.mean(pt[yt])), noise_takes_false=float(np.mean(pt[~yt])),
                            n_threat=int(yt.sum()), n_noise=int((~yt).sum()))
         out[sn] = res
+        saved[sn] = dict(score=score, y=yy, takes=tk)
         print(sn, json.dumps(res, indent=None))
     json.dump(dict(data_hash=h, results=out), open("outputs/real/threat.json", "w"), indent=1)
+    # held-out smoothed scores per split (for the report figures, make_figures_report.py)
+    np.savez_compressed("outputs/real/threat_scores.npz", data_hash=h,
+                        **{f"{sn}__{k}": v for sn, d in saved.items() for k, v in d.items()})
 
 if __name__ == "__main__":
     main()
