@@ -11,7 +11,7 @@ import {
 } from 'recharts'
 import { buildHourlyBuckets } from '../utils/time'
 
-export default function TimelineChart({ events = [] }) {
+export default function TimelineChart({ events = [], simulated = false }) {
   const chartData = useMemo(() => {
     return buildHourlyBuckets(events)
   }, [events])
@@ -21,11 +21,13 @@ export default function TimelineChart({ events = [] }) {
   }, [chartData])
 
   return (
-    <div className="rounded-xl bg-slate-900/80 border border-slate-800/80 p-5 shadow-lg flex flex-col justify-between h-[310px]">
+    <div className="card flex flex-col justify-between h-[310px]">
       <div className="flex items-center justify-between mb-2">
         <div>
-          <h3 className="text-sm font-semibold text-slate-200">Alerts Over Time (24h)</h3>
-          <p className="text-xs text-slate-400">Hourly volume: visually verified (CV Camera) vs not visually verified</p>
+          <h3 className="card-title">Alerts per hour (24h)</h3>
+          <p className="card-subtitle">
+            Green = {simulated ? 'verified (simulated camera)' : 'visually verified by the CV Camera'}, amber = not verified
+          </p>
         </div>
         <div className="flex items-center gap-3 text-xs">
           <span className="font-mono text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
@@ -34,6 +36,11 @@ export default function TimelineChart({ events = [] }) {
         </div>
       </div>
 
+      {total24h === 0 ? (
+        <div className="flex-1 flex items-center justify-center text-sm text-slate-400">
+          No alerts in the last 24 hours
+        </div>
+      ) : (
       <div className="w-full h-[220px]">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
@@ -63,18 +70,18 @@ export default function TimelineChart({ events = [] }) {
 
                   return (
                     <div className="bg-slate-900 border border-slate-700 p-2.5 rounded-lg shadow-xl text-xs space-y-1">
-                      <p className="font-bold text-slate-200">{label} (Past 24h)</p>
+                      <p className="font-bold text-slate-200">{label}</p>
                       <div className="flex items-center justify-between gap-4 text-emerald-400">
                         <span className="flex items-center gap-1.5">
                           <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                          Verified:
+                          {simulated ? 'Verified (sim)' : 'Visually verified'}:
                         </span>
                         <span className="font-mono font-semibold">{verifiedVal}</span>
                       </div>
                       <div className="flex items-center justify-between gap-4 text-amber-400">
                         <span className="flex items-center gap-1.5">
                           <span className="w-2 h-2 rounded-full bg-amber-500" />
-                          Unverified:
+                          Not verified:
                         </span>
                         <span className="font-mono font-semibold">{unverifiedVal}</span>
                       </div>
@@ -97,21 +104,24 @@ export default function TimelineChart({ events = [] }) {
             {/* Stacked Bars: Verified (green/emerald) + Unverified (amber) */}
             <Bar
               dataKey="verified"
-              name="Visually verified (CV Camera)"
+              name={simulated ? 'Verified (simulated)' : 'Visually verified'}
               stackId="a"
+              isAnimationActive={false}
               fill="#10b981"
               radius={[0, 0, 0, 0]}
             />
             <Bar
               dataKey="unverified"
-              name="Not visually verified"
+              name="Not verified"
               stackId="a"
+              isAnimationActive={false}
               fill="#f59e0b"
               radius={[3, 3, 0, 0]}
             />
           </BarChart>
         </ResponsiveContainer>
       </div>
+      )}
     </div>
   )
 }

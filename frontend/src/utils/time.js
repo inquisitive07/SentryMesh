@@ -65,9 +65,10 @@ export function calculateLatency(timestamp, receivedAt) {
   if (!d1 || !d2) return null
 
   const diffMs = d2.getTime() - d1.getTime()
+  // received_at is stored with whole-second resolution, so anything under a second can't be measured
+  // (it can even come out negative): show it as "under 1 s" instead of a misleading ms value.
   if (Math.abs(diffMs) < 1000) {
-    const sign = diffMs >= 0 ? '+' : '-'
-    return `${sign}${Math.abs(diffMs)} ms`
+    return 'under 1 s'
   }
   const diffSec = (diffMs / 1000).toFixed(1)
   const sign = diffMs >= 0 ? '+' : ''

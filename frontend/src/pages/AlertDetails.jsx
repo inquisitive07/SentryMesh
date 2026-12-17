@@ -1,12 +1,12 @@
 import React from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { ArrowLeft, ShieldAlert, Activity } from 'lucide-react'
+import { ArrowLeft, ShieldAlert } from 'lucide-react'
 import { useEvents } from '../hooks/useEvents'
 import { AlertDetailsContent } from '../components/AlertDetailsDrawer'
 
 export default function AlertDetails() {
   const { id } = useParams()
-  const { events, loading } = useEvents()
+  const { allEvents: events, loading } = useEvents() // look up across Live and Simulation
 
   const alertId = parseInt(id, 10)
   const event = events.find((e) => e.id === alertId)
@@ -25,9 +25,9 @@ export default function AlertDetails() {
         <div className="w-12 h-12 rounded-full bg-slate-800 border border-slate-700 mx-auto flex items-center justify-center text-slate-400">
           <ShieldAlert className="w-6 h-6 text-slate-400" />
         </div>
-        <h2 className="text-lg font-bold text-slate-200">Alert #{id} Not Found</h2>
-        <p className="text-xs text-slate-400 max-w-sm mx-auto">
-          The requested alert record may have expired from the recent audit buffer or does not exist.
+        <h2 className="text-lg font-bold text-slate-200">Alert #{id} not found</h2>
+        <p className="text-sm text-slate-400 max-w-sm mx-auto">
+          Only the latest 500 alerts are loaded; this one is older or does not exist.
         </p>
         <div className="pt-2">
           <Link
@@ -58,12 +58,12 @@ export default function AlertDetails() {
       {/* Header */}
       <div className="border-b border-slate-800 pb-4">
         <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
-          <span>Alert Telemetry #{event.id}</span>
+          <span>Alert #{event.id}</span>
         </h1>
         <p className="text-xs text-slate-400 mt-1">
           {event.isCv
-            ? `Computer-vision perimeter breach record from ${event.nodeLabel}`
-            : `Acoustic + seismic perimeter intrusion record captured at ${event.nodeLabel}`}
+            ? `CV Camera detection from ${event.nodeLabel}`
+            : `Sensor alert from ${event.nodeLabel}`}
         </p>
       </div>
 

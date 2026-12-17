@@ -55,21 +55,24 @@ export function VerificationBadge({ event, size = 'md' }) {
   if (event.simulatedVerified) {
     return (
       <span
-        className={`inline-flex items-center gap-1.5 font-medium rounded-full bg-indigo-950/60 text-indigo-300 border border-indigo-500/30 ${sizeClasses}`}
+        className={`inline-flex items-center gap-1.5 font-medium rounded-full bg-emerald-950/40 text-emerald-300 border border-dashed border-emerald-500/40 ${sizeClasses}`}
         title="Simulated node: verified by the simulator's camera model, not by a real CV Camera"
       >
-        <ShieldCheck className={`${icon} text-indigo-400`} />
+        <ShieldCheck className={`${icon} text-emerald-400`} />
         <span>Verified (simulated camera)</span>
       </span>
     )
   }
 
+  const amber = event.detected !== false
   return (
     <span
-      className={`inline-flex items-center gap-1.5 font-medium rounded-full bg-slate-900 text-slate-300 border border-slate-600/60 ${sizeClasses}`}
+      className={`inline-flex items-center gap-1.5 font-medium rounded-full ${sizeClasses} ${
+        amber ? 'bg-amber-950/40 text-amber-300 border border-amber-500/30' : 'bg-slate-900 text-slate-400 border border-slate-700'
+      }`}
       title={`Not visually verified: ${event.notVerifiedReason}`}
     >
-      <ShieldAlert className={`${icon} text-slate-400`} />
+      <ShieldAlert className={`${icon} ${amber ? 'text-amber-400' : 'text-slate-500'}`} />
       <span>Not visually verified</span>
     </span>
   )
@@ -101,10 +104,7 @@ export function NodeStatusBadge({ online, size = 'md' }) {
       <span
         className={`inline-flex items-center gap-1.5 font-medium rounded-full bg-emerald-950/60 text-emerald-300 border border-emerald-500/30 ${sizeClasses}`}
       >
-        <span className="relative flex h-2 w-2">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-        </span>
+        <span className="inline-flex rounded-full h-2 w-2 bg-emerald-500" />
         <Wifi className={isSmall ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
         <span>Online</span>
       </span>
@@ -162,7 +162,7 @@ export function PiezoHealthBadge({ health, online = true }) {
   }
   return (
     <span
-      className={`inline-flex items-center gap-1.5 font-medium rounded-full border px-2 py-0.5 text-[11px] ${config.cls} ${online ? '' : 'opacity-50'}`}
+      className={`inline-flex items-center gap-1.5 font-medium rounded-full border px-2 py-0.5 text-xs ${config.cls} ${online ? '' : 'opacity-50'}`}
       title={config.title + (online ? '' : ' (last known; node offline)')}
       data-testid="piezo-health-badge"
     >

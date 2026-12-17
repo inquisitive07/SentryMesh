@@ -12,16 +12,8 @@ export default function ConfidenceBar({
   const pct = isAvailable ? Math.round(Number(value) <= 1 ? Number(value) * 100 : Number(value)) : 0
 
   // Color mapping
-  let barColor = colorOverride
-  if (!barColor) {
-    if (pct >= 85) {
-      barColor = 'bg-rose-500' // High intrusion confidence
-    } else if (pct >= 70) {
-      barColor = 'bg-amber-500'
-    } else {
-      barColor = 'bg-sky-500'
-    }
-  }
+  // A probability is not a status: one neutral colour (green/amber/red are reserved for status)
+  const barColor = colorOverride || 'bg-slate-300'
 
   const heightClass = size === 'sm' ? 'h-1.5' : size === 'lg' ? 'h-3' : 'h-2'
 

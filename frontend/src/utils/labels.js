@@ -1,59 +1,63 @@
 // Intrusion class definitions, labels, colors, and node formatting
+//
+// Colour meaning used everywhere in the dashboard (status only):
+//   green = ok / visually verified, amber = detected / not verified, red = active threat, grey = offline.
+// Class colours below deliberately avoid those four so a class is never mistaken for a status.
 
 export const CLASS_CONFIG = {
   normal_noise: {
     label: 'Normal/Noise',
     shortLabel: 'Normal',
-    color: '#10b981', // Emerald
-    bg: 'bg-emerald-500/15',
-    text: 'text-emerald-400',
-    border: 'border-emerald-500/30',
-    badge: 'bg-emerald-950/60 text-emerald-300 border-emerald-500/30',
-    dot: 'bg-emerald-400',
+    color: '#94a3b8',
+    bg: 'bg-slate-500/15',
+    text: 'text-slate-400',
+    border: 'border-slate-500/30',
+    badge: 'bg-slate-900 text-slate-200 border-slate-700',
+    dot: 'bg-slate-400',
     isAlert: false,
   },
   walk_run: {
     label: 'Walk/Run',
     shortLabel: 'Walk/Run',
-    color: '#38bdf8', // Sky
+    color: '#38bdf8',
     bg: 'bg-sky-500/15',
     text: 'text-sky-400',
     border: 'border-sky-500/30',
-    badge: 'bg-sky-950/60 text-sky-300 border-sky-500/30',
+    badge: 'bg-slate-900 text-slate-200 border-slate-700',
     dot: 'bg-sky-400',
     isAlert: true,
   },
   vehicle: {
     label: 'Vehicle',
     shortLabel: 'Vehicle',
-    color: '#a855f7', // Purple
-    bg: 'bg-purple-500/15',
-    text: 'text-purple-400',
-    border: 'border-purple-500/30',
-    badge: 'bg-purple-950/60 text-purple-300 border-purple-500/30',
-    dot: 'bg-purple-400',
+    color: '#a78bfa',
+    bg: 'bg-violet-500/15',
+    text: 'text-violet-400',
+    border: 'border-violet-500/30',
+    badge: 'bg-slate-900 text-slate-200 border-slate-700',
+    dot: 'bg-violet-400',
     isAlert: true,
   },
   digging: {
     label: 'Digging',
     shortLabel: 'Digging',
-    color: '#f59e0b', // Amber
-    bg: 'bg-amber-500/15',
-    text: 'text-amber-400',
-    border: 'border-amber-500/30',
-    badge: 'bg-amber-950/60 text-amber-300 border-amber-500/30',
-    dot: 'bg-amber-400',
+    color: '#f472b6',
+    bg: 'bg-pink-500/15',
+    text: 'text-pink-400',
+    border: 'border-pink-500/30',
+    badge: 'bg-slate-900 text-slate-200 border-slate-700',
+    dot: 'bg-pink-400',
     isAlert: true,
   },
   climbing_cutting: {
     label: 'Climbing/Cutting',
     shortLabel: 'Climbing/Cutting',
-    color: '#f43f5e', // Rose/Red
-    bg: 'bg-rose-500/15',
-    text: 'text-rose-400',
-    border: 'border-rose-500/30',
-    badge: 'bg-rose-950/60 text-rose-300 border-rose-500/30',
-    dot: 'bg-rose-400',
+    color: '#818cf8',
+    bg: 'bg-indigo-500/15',
+    text: 'text-indigo-400',
+    border: 'border-indigo-500/30',
+    badge: 'bg-slate-900 text-slate-200 border-slate-700',
+    dot: 'bg-indigo-400',
     isAlert: true,
   },
   // Computer-vision class (posted by the edge CV camera over HTTP). NOT a sensor class: it is excluded from
@@ -132,3 +136,33 @@ export function formatNodeName(nodeId) {
   return nodeId
 }
 
+
+// ---- Live / Simulation view ----
+// Live = real devices (node_01, cam_01, ...); Simulation = simulated nodes (sim_02, sim_03, ...).
+export function isSimNodeId(nodeId) {
+  return String(nodeId || '').startsWith('sim_')
+}
+
+export function isInView(nodeId, view) {
+  return view === 'sim' ? isSimNodeId(nodeId) : !isSimNodeId(nodeId)
+}
+
+// ---- Plain-language explanations used by the (i) tooltips ----
+export const TIPS = {
+  threat:
+    'Threat % = how sure the node is that the signal is NOT normal background noise (1 − P(normal/noise)). 50% or more counts as "Detected".',
+  predicted:
+    "The ML model's best guess of the activity, with its probability. \"type unclear\" when it is less than 60% sure.",
+  modelProb:
+    "The ML model's probability for the predicted class. This is the score used in the table, the filters and the CSV.",
+  consistency:
+    "Share of the last 5 sensor windows (2.5 s) whose top class was the same as this alert. High = a steady signal, not a one-off blip.",
+  visuallyVerified:
+    'Only when the backend linked this alert to a CV Camera event: the camera covers the node, both happened within ±10 s, and the camera can see this activity (walk/run, climbing). Digging and vehicles cannot be verified by camera.',
+  simVerified:
+    "Simulated nodes: the simulator's camera model decides, not a real camera.",
+  cvAgreement:
+    'Whether the CV Camera saw the same thing: "Agreed" means a linked camera event. Otherwise the reason it could not verify.',
+  activeNow: 'Sensor alerts (not normal/noise) in the last 5 minutes.',
+  minConfidence: 'Hide alerts whose model probability is below this value.',
+}

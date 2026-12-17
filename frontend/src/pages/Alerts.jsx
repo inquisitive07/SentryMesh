@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Bell, ChevronLeft, ChevronRight, ShieldAlert } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEvents } from '../hooks/useEvents'
 import NodeFilter from '../components/NodeFilter'
 import AlertsTable from '../components/AlertsTable'
@@ -11,10 +11,14 @@ import { parseDate } from '../utils/time'
 const PAGE_SIZE = 20
 
 export default function Alerts() {
-  const { events, nodesStatus, newAlertIds, loading } = useEvents()
+  const { events, nodesStatus, newAlertIds, loading, view } = useEvents()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const [selectedAlertForDrawer, setSelectedAlertForDrawer] = useState(null)
+  // Latest version of the open alert (e.g. after it becomes visually verified)
+  const drawerEvent = selectedAlertForDrawer
+    ? events.find((e) => e.id === selectedAlertForDrawer.id) || selectedAlertForDrawer
+    : null
 
   // Read filters from URL query parameters
   const selectedNodes = useMemo(() => {
@@ -161,12 +165,11 @@ export default function Alerts() {
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-100 flex items-center gap-2.5">
-            <Bell className="w-6 h-6 text-cyan-400" />
-            Alert Audit & Incident Log
+          <h1 className="text-2xl font-bold tracking-tight text-slate-100">
+            {view === 'sim' ? 'Simulated alerts' : 'Alerts'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            Real-time feed of sensor and camera detected intrusion events, verification states, and telemetry.
+          <p className="text-sm text-slate-400 mt-1">
+            Every sensor and camera alert, newest first. Filter, click a row for details, or export to CSV.
           </p>
         </div>
       </div>
@@ -202,7 +205,8 @@ export default function Alerts() {
           onSelectAlert={(alert) => setSelectedAlertForDrawer(alert)}
           newAlertIds={newAlertIds}
           loading={loading}
-          emptyMessage="No events match current filter criteria"
+          emptyMessage={events.length === 0 ? 'No alerts yet – the perimeter is quiet' : 'No alerts match these filters'}
+          emptyHint={events.length === 0 ? undefined : 'Try Reset to clear the filters.'}
         />
 
         {/* Pagination Bar */}
@@ -251,9 +255,9 @@ export default function Alerts() {
 
       {/* Drawer */}
       <AlertDetailsDrawer
-        isOpen={Boolean(selectedAlertForDrawer)}
+        isOpen={Boolean(drawerEvent)}
         onClose={() => setSelectedAlertForDrawer(null)}
-        event={selectedAlertForDrawer}
+        event={drawerEvent}
       />
     </div>
   )
