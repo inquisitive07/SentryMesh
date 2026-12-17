@@ -15,6 +15,7 @@ import {
   Radio,
   AlertTriangle,
   Wifi,
+  Camera,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useEvents } from '../hooks/useEvents'
@@ -25,11 +26,12 @@ import ClassChart from '../components/ClassChart'
 import TimelineChart from '../components/TimelineChart'
 import AlertsTable from '../components/AlertsTable'
 import AlertDetailsDrawer from '../components/AlertDetailsDrawer'
+import CameraStatus from '../components/CameraStatus'
 import { parseDate } from '../utils/time'
 import { formatNodeName } from '../utils/labels'
 
 export default function Dashboard() {
-  const { events, nodesStatus, newAlertIds, loading } = useEvents()
+  const { events, nodesStatus, cvNodes, newAlertIds, loading } = useEvents()
   const {
     received,
     stored,
@@ -58,6 +60,24 @@ export default function Dashboard() {
     return events.filter((e) => e.nodeId === selectedNodeFilter)
   }, [events, selectedNodeFilter])
 
+  // Sensor-only view of the filtered events: the four sensor KPIs and both charts must not be skewed by
+  // camera (CV) alerts, which have their own KPI card below.
+  const sensorEvents = useMemo(() => filteredEvents.filter((e) => !e.isCv), [filteredEvents])
+
+  // Camera (CV) breaches: independent of the sensor-node filter
+  const cvMetrics = useMemo(() => {
+    const now = Date.now()
+    let breaches24h = 0
+    let breaches5m = 0
+    events.forEach((ev) => {
+      if (!ev.isCv) return
+      const t = parseDate(ev.timestamp)?.getTime() || 0
+      if (t >= now - 24 * 60 * 60 * 1000) breaches24h += 1
+      if (t >= now - 5 * 60 * 1000) breaches5m += 1
+    })
+    return { breaches24h, breaches5m }
+  }, [events])
+
   // Compute key dashboard metrics for the last 24h and last 5min
   const metrics = useMemo(() => {
     const now = Date.now()
@@ -69,7 +89,7 @@ export default function Dashboard() {
     let totalConfSum = 0
     let activeIntrusions5m = 0
 
-    filteredEvents.forEach((ev) => {
+    sensorEvents.forEach((ev) => {
       // Non-alerts (normal_noise) are excluded from intrusion totals
       if (ev.class === 'normal_noise') return
 
@@ -98,9 +118,9 @@ export default function Dashboard() {
       verifiedPct,
       avgConfidence,
     }
-  }, [filteredEvents])
+  }, [sensorEvents])
 
-  // Recent 10 alerts for the dashboard table
+  // Recent 10 alerts for the dashboard table (sensor and camera alerts together)
   const recentAlerts = useMemo(() => {
     return filteredEvents.slice(0, 10)
   }, [filteredEvents])
@@ -121,6 +141,9 @@ export default function Dashboard() {
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
             Live fused telemetry from ESP32 seismic/acoustic edge nodes and cloud CCTV computer vision.
           </p>
+          <div className="mt-2.5">
+            <CameraStatus cameras={cvNodes} />
+          </div>
         </div>
 
         {selectedNodeFilter && (
@@ -141,11 +164,11 @@ export default function Dashboard() {
       </div>
 
       {/* 1. Stat Cards Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         <StatCard
           title="Total Alerts (24h)"
           value={metrics.alerts24hCount}
-          subtitle="Excludes normal/noise"
+          subtitle="Sensor nodes; excludes normal/noise"
           icon={ShieldAlert}
           variant="default"
           loading={loading}
@@ -184,6 +207,15 @@ export default function Dashboard() {
         />
 
         <StatCard
+          title="CV Breaches (24h)"
+          value={cvMetrics.breaches24h}
+          subtitle={cvMetrics.breaches5m > 0 ? `${cvMetrics.breaches5m} in the last 5 min` : 'Camera perimeter alerts'}
+          icon={Camera}
+          variant={cvMetrics.breaches5m > 0 ? 'alert' : 'default'}
+          loading={loading}
+        />
+
+        <StatCard
           title="Nodes Online"
           value={`${displayOnlineCount} / ${displayTotalCount}`}
           subtitle={!isMock ? 'Authoritative /nodes status' : 'Active in last 60s'}
@@ -203,8 +235,8 @@ export default function Dashboard() {
 
       {/* 3. Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <ClassChart events={filteredEvents} includeNoise={false} />
-        <TimelineChart events={filteredEvents} />
+        <ClassChart events={sensorEvents} includeNoise={false} />
+        <TimelineChart events={sensorEvents} />
       </div>
 
       {/* 4. Recent Alerts Table & Backend Health Panel */}

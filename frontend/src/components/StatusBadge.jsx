@@ -1,6 +1,6 @@
 import React from 'react'
-import { ShieldCheck, ShieldAlert, Wifi, WifiOff } from 'lucide-react'
-import { getClassConfig } from '../utils/labels'
+import { ShieldCheck, ShieldAlert, Wifi, WifiOff, Camera, Cpu } from 'lucide-react'
+import { getClassConfig, getSourceConfig } from '../utils/labels'
 
 export function ClassBadge({ cls, size = 'md' }) {
   const config = getClassConfig(cls)
@@ -39,6 +39,23 @@ export function VerificationBadge({ verified, size = 'md' }) {
     >
       <ShieldAlert className={isSmall ? 'w-3 h-3 text-amber-400' : 'w-3.5 h-3.5 text-amber-400'} />
       <span>Unverified – sensors only</span>
+    </span>
+  )
+}
+
+// Where an alert came from: 'cv' = edge computer-vision camera, 'iot' = ESP32 sensor nodes.
+export function SourceBadge({ source, size = 'md' }) {
+  const config = getSourceConfig(source)
+  const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-xs'
+  const Icon = source === 'cv' ? Camera : Cpu
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 font-medium rounded-full border ${config.badge} ${sizeClasses}`}
+      title={config.longLabel}
+      data-testid="source-badge"
+    >
+      <Icon className={size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+      <span>{config.label}</span>
     </span>
   )
 }
@@ -126,6 +143,7 @@ export function PiezoHealthBadge({ health, online = true }) {
 export default function StatusBadge({ type, ...props }) {
   if (type === 'class') return <ClassBadge {...props} />
   if (type === 'verification') return <VerificationBadge {...props} />
+  if (type === 'source') return <SourceBadge {...props} />
   if (type === 'node') return <NodeStatusBadge {...props} />
   if (type === 'demo') return <DemoDataBadge />
   return null

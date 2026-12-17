@@ -3,11 +3,14 @@
 Alert fields are SETTLED; names/values are PROPOSED (see README_TEAM.md section 5).
 Heartbeat and status messages are new in Phase 1.
 """
+import base64
+import binascii
 import json
 from datetime import datetime
 from enum import Enum
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 
 class IntrusionClass(str, Enum):
@@ -41,6 +44,76 @@ class Alert(BaseModel):
         except ValueError:
             return None
         return round(x, 4) if 0.0 <= x <= 1.0 else None
+
+
+class CVAlertIn(BaseModel):
+    """HTTP ingestion payload for edge CV intrusion alerts."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    node_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    timestamp: datetime
+    cls: Literal["perimeter_breach"] = Field(alias="class")
+    source: Literal["cv"]
+    reason: str = Field(min_length=1, max_length=120)
+    confidence: float = Field(ge=0.0, le=1.0)
+    verified: bool = False
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    event_uid: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    snapshot_b64: str | None = None
+    _snapshot_bytes: bytes | None = PrivateAttr(default=None)
+
+    @field_validator("timestamp")
+    @classmethod
+    def _require_tz_aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None or v.utcoffset() is None:
+            raise ValueError("timestamp must be timezone-aware")
+        return v
+
+    @field_validator("metadata")
+    @classmethod
+    def _validate_metadata_size(cls, v: dict[str, Any]) -> dict[str, Any]:
+        try:
+            encoded = json.dumps(v).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"metadata must be JSON-serializable: {exc}") from exc
+        if len(encoded) > 4096:
+            raise ValueError("metadata exceeds 4096 bytes when serialized")
+        return v
+
+    @model_validator(mode="after")
+    def _decode_snapshot(self):
+        if self.snapshot_b64 is None:
+            self._snapshot_bytes = None
+            return self
+        if len(self.snapshot_b64) > 2_100_000:
+            raise ValueError("snapshot_b64 exceeds maximum length of 2,100,000 characters")
+        try:
+            raw = base64.b64decode(self.snapshot_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError(f"snapshot_b64 is not valid base64: {exc}") from exc
+        if len(raw) > 1_500_000:
+            raise ValueError("decoded snapshot exceeds 1,500,000 bytes")
+        if not raw.startswith(b"\xff\xd8\xff"):
+            raise ValueError("snapshot_b64 must decode to a JPEG image")
+        self._snapshot_bytes = raw
+        return self
+
+    def snapshot_bytes(self) -> bytes | None:
+        """Return the validated decoded JPEG bytes, or None if no snapshot was provided."""
+        return self._snapshot_bytes
+
+
+class CVHeartbeatIn(BaseModel):
+    """Link-status ping from the edge CV publisher (POST /cv/heartbeat). Kept in memory only."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    node_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    ip: str | None = Field(default=None, max_length=64)
+    fps: float | None = Field(default=None, ge=0, le=1000)
+    source_name: str | None = Field(default=None, max_length=128)
+    spooled: int | None = Field(default=None, ge=0, le=100000)  # alerts waiting in the edge spool
 
 
 class Heartbeat(BaseModel):

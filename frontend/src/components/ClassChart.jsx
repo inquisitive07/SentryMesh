@@ -8,12 +8,12 @@ import {
   Tooltip,
   Cell,
 } from 'recharts'
-import { CLASS_CONFIG, ALERT_CLASSES } from '../utils/labels'
+import { CLASS_CONFIG, ALL_CLASSES, ALERT_CLASSES } from '../utils/labels'
 
 export default function ClassChart({ events = [], includeNoise = false }) {
   // Count frequency of each class in events
   const counts = {}
-  const targetClasses = includeNoise ? Object.keys(CLASS_CONFIG) : ALERT_CLASSES
+  const targetClasses = includeNoise ? ALL_CLASSES : ALERT_CLASSES  // sensor classes only; CV has its own KPI
 
   targetClasses.forEach((cls) => {
     counts[cls] = 0

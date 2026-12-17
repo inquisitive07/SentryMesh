@@ -56,10 +56,43 @@ export const CLASS_CONFIG = {
     dot: 'bg-rose-400',
     isAlert: true,
   },
+  // Computer-vision class (posted by the edge CV camera over HTTP). NOT a sensor class: it is excluded from
+  // ALL_CLASSES / ALERT_CLASSES below, so the sensor-class filter and chart stay exactly the five sensor classes.
+  perimeter_breach: {
+    label: 'Perimeter Breach (CV)',
+    shortLabel: 'Perimeter Breach',
+    color: '#22d3ee', // Cyan
+    bg: 'bg-cyan-500/15',
+    text: 'text-cyan-400',
+    border: 'border-cyan-500/30',
+    badge: 'bg-cyan-950/60 text-cyan-300 border-cyan-500/30',
+    dot: 'bg-cyan-400',
+    isAlert: true,
+    isCv: true,
+  },
 }
 
-export const ALL_CLASSES = Object.keys(CLASS_CONFIG)
+export const ALL_CLASSES = Object.keys(CLASS_CONFIG).filter((cls) => !CLASS_CONFIG[cls].isCv)
 export const ALERT_CLASSES = ALL_CLASSES.filter((cls) => CLASS_CONFIG[cls].isAlert)
+export const CV_CLASSES = Object.keys(CLASS_CONFIG).filter((cls) => CLASS_CONFIG[cls].isCv)
+
+// Where an event came from: 'iot' = ESP32 sensor nodes (MQTT), 'cv' = edge computer-vision camera (HTTP).
+export const SOURCE_CONFIG = {
+  iot: {
+    label: 'Sensors',
+    longLabel: 'Sensor nodes (seismic + acoustic)',
+    badge: 'bg-slate-900 text-slate-300 border-slate-600/60',
+  },
+  cv: {
+    label: 'CV Camera',
+    longLabel: 'Computer-vision camera',
+    badge: 'bg-cyan-950/60 text-cyan-300 border-cyan-500/30',
+  },
+}
+
+export function getSourceConfig(source) {
+  return SOURCE_CONFIG[source] || SOURCE_CONFIG.iot
+}
 
 export function getClassLabel(cls) {
   return CLASS_CONFIG[cls]?.label || cls || 'Unknown'
@@ -90,6 +123,11 @@ export function formatNodeName(nodeId) {
   if (match) {
     const num = match[1].padStart(2, '0')
     return `Node ${num}`
+  }
+  // CV cameras: cam_01 -> "Camera 01"
+  const cam = String(nodeId).match(/^cam(?:era)?_?(\d+)$/i)
+  if (cam) {
+    return `Camera ${cam[1].padStart(2, '0')}`
   }
   return nodeId
 }
