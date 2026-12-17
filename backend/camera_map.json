@@ -1,0 +1,4 @@
+{
+  "_comment": "Which sensor nodes each CV Camera can see. Used by fusion.py to link CV events to sensor alerts. Keys starting with _ are ignored. See README_STARTER.md (Camera verification).",
+  "cam_01": {"covers": ["node_01"]}
+}

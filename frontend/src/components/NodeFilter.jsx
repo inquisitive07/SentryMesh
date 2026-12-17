@@ -191,7 +191,7 @@ export default function NodeFilter({
         {/* Verification Status */}
         <div>
           <label className="block text-xs font-medium text-slate-400 mb-1.5 uppercase tracking-wider">
-            Verification
+            Visual verification
           </label>
           <div className="flex bg-slate-950/80 rounded-lg p-0.5 border border-slate-800 text-xs">
             {['all', 'verified', 'unverified'].map((mode) => (

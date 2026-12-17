@@ -16,29 +16,61 @@ export function ClassBadge({ cls, size = 'md' }) {
   )
 }
 
-export function VerificationBadge({ verified, size = 'md' }) {
+/**
+ * Visual verification of one alert (normalized event). Green "Visually verified" ONLY when the sensor alert is linked
+ * to a CV Camera event (event.visuallyVerified); sim_* nodes may show "Verified (simulated camera)". Everything else
+ * is "Not visually verified" with the reason. CV Camera events show "CV Camera detection".
+ */
+export function VerificationBadge({ event, size = 'md' }) {
+  if (!event) return null
   const isSmall = size === 'sm'
   const sizeClasses = isSmall ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-xs'
+  const icon = isSmall ? 'w-3 h-3' : 'w-3.5 h-3.5'
 
-  if (verified) {
+  if (event.isCv) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 font-medium rounded-full border bg-cyan-950/60 text-cyan-300 border-cyan-500/30 ${sizeClasses}`}
+        title="Raised by the CV Camera itself: a visual detection, not an ML sensor prediction"
+      >
+        <Camera className={icon} />
+        <span>CV Camera detection</span>
+      </span>
+    )
+  }
+
+  if (event.visuallyVerified) {
     return (
       <span
         className={`inline-flex items-center gap-1.5 font-medium rounded-full bg-emerald-950/60 text-emerald-300 border border-emerald-500/30 ${sizeClasses}`}
-        title="Verified by CCTV (camera laptop) computer vision analysis"
+        title={`Linked to CV Camera event #${event.cvEventId} (${event.cvNodeLabel}: ${event.cvReason || 'no reason'})`}
+        data-testid="visually-verified"
       >
-        <ShieldCheck className={isSmall ? 'w-3 h-3 text-emerald-400' : 'w-3.5 h-3.5 text-emerald-400'} />
-        <span>Verified by CCTV</span>
+        <ShieldCheck className={`${icon} text-emerald-400`} />
+        <span>Visually verified</span>
+      </span>
+    )
+  }
+
+  if (event.simulatedVerified) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 font-medium rounded-full bg-indigo-950/60 text-indigo-300 border border-indigo-500/30 ${sizeClasses}`}
+        title="Simulated node: verified by the simulator's camera model, not by a real CV Camera"
+      >
+        <ShieldCheck className={`${icon} text-indigo-400`} />
+        <span>Verified (simulated camera)</span>
       </span>
     )
   }
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 font-medium rounded-full bg-amber-950/60 text-amber-300 border border-amber-500/30 ${sizeClasses}`}
-      title="CCTV result timed out; decision based on seismic and acoustic edge sensors"
+      className={`inline-flex items-center gap-1.5 font-medium rounded-full bg-slate-900 text-slate-300 border border-slate-600/60 ${sizeClasses}`}
+      title={`Not visually verified: ${event.notVerifiedReason}`}
     >
-      <ShieldAlert className={isSmall ? 'w-3 h-3 text-amber-400' : 'w-3.5 h-3.5 text-amber-400'} />
-      <span>Unverified – sensors only</span>
+      <ShieldAlert className={`${icon} text-slate-400`} />
+      <span>Not visually verified</span>
     </span>
   )
 }

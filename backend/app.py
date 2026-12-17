@@ -23,6 +23,10 @@ CV ingest (HTTP, separate from MQTT):
   GET  /ingest/check  auth preflight for the CV publisher
   POST /cv/heartbeat  CV link status (in memory only; shown as cv_nodes in /health and WS cv_status)
   GET  /events/{id}/snapshot  stored JPEG of a CV alert
+
+Camera verification (fusion.py, camera_map.json): a sensor alert becomes verified=true ONLY when linked to a CV Camera
+event (camera covers the node, receive times within +-10 s, class camera-verifiable), in either arrival order. The
+updated row is pushed over the WebSocket as {"type": "alert_update", "data": <event row>}. GET /fusion shows the rules.
 """
 import asyncio
 import hmac
@@ -43,6 +47,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
 
 import db
+import fusion
 from schema import Alert, CVAlertIn, CVHeartbeatIn, Heartbeat, IntrusionClass, parse_status
 
 BROKER_HOST = os.getenv("MQTT_HOST", "localhost")
@@ -103,6 +108,11 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 loop: asyncio.AbstractEventLoop | None = None  # set in lifespan; used by the MQTT thread
+
+
+def now_ts() -> float:
+    """Backend receive time (unix s) used by the +-10 s link rule; tests replace it."""
+    return time.time()
 
 
 def broadcast_threadsafe(message: dict):
@@ -177,15 +187,49 @@ def handle_alert(msg):
         stats["rejected"] += 1
         print(f"[mqtt] rejected message on {msg.topic}: {e}")
         return
+    agreement = fusion.initial_agreement(alert.node_id, alert.cls.value)
     with lock:
+        # verified is kept only for simulated nodes; db.insert_event stores 0 for real nodes (see fusion.py)
         event_id = db.insert_event(conn, alert.node_id, alert.timestamp.isoformat(),
-                                   alert.cls.value, alert.confidence, alert.verified, alert.threat)
+                                   alert.cls.value, alert.confidence, alert.verified, alert.threat,
+                                   received_ts=now_ts(), consistency=alert.consistency, group=alert.group,
+                                   group_conf=alert.group_conf, cv_agreement=agreement)
         row = db.get_event(conn, event_id)
+        cv_updates = link_sensor_alert(row) if agreement == "no_cv_event" else []
+        if cv_updates:
+            row = db.get_event(conn, event_id)
+        fusion.check_verified_invariant(row)
     stats["stored"] += 1
     thr = "" if alert.threat is None else f" threat={alert.threat:.2f}"
-    print(f"[mqtt] stored {alert.node_id} {alert.cls.value} {alert.confidence:.2f} verified={alert.verified}{thr}")
+    link = f" VISUALLY VERIFIED by {row['cv_node_id']} event {row['cv_event_id']}" if row["cv_event_id"] else ""
+    print(f"[mqtt] stored {alert.node_id} {alert.cls.value} {alert.confidence:.2f} cv={row['cv_agreement']}{thr}{link}")
     register_seen(alert.node_id, "online")                      # an alert proves the node is alive
     broadcast_threadsafe({"type": "alert", "data": row})
+    for cv_row in cv_updates:
+        broadcast_threadsafe({"type": "alert_update", "data": cv_row})
+
+
+# ------------------------------------------------------------------ camera verification (call with `lock` held)
+def link_sensor_alert(row: dict) -> list[dict]:
+    """Sensor alert arrived: link it to the closest matching CV event already stored. Returns updated CV rows."""
+    cameras = fusion.cameras_for(row["node_id"])
+    for cv_row in db.cv_candidates(conn, cameras, row["received_ts"], fusion.LINK_WINDOW_S):
+        if fusion.cv_supports(row["class"], cv_row["reason"]) and db.link_events(conn, row["id"], cv_row):
+            return [db.get_event(conn, cv_row["id"])]
+    return []
+
+
+def link_cv_event(cv_row: dict) -> list[dict]:
+    """CV event arrived: link every unlinked matching sensor alert on the nodes this camera covers.
+    Returns the updated sensor rows."""
+    updated = []
+    nodes = fusion.nodes_for(cv_row["node_id"])
+    for s in db.sensor_candidates(conn, nodes, cv_row["received_ts"], fusion.LINK_WINDOW_S):
+        if fusion.cv_supports(s["class"], cv_row["reason"]) and db.link_events(conn, s["id"], cv_row):
+            r = db.get_event(conn, s["id"])
+            fusion.check_verified_invariant(r)
+            updated.append(r)
+    return updated
 
 
 def handle_heartbeat(node_id, msg):
@@ -339,6 +383,19 @@ def event_snapshot(event_id: int):
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
+@app.get("/fusion")
+def fusion_rules():
+    """The camera verification rules in force (for the dashboard and for checking camera_map.json)."""
+    return {
+        "link_window_s": fusion.LINK_WINDOW_S,
+        "camera_map": {cam: {"covers": nodes} for cam, nodes in fusion.CAMERA_MAP.items()},
+        "visual_classes": {"walk_run": "any CV Camera person event",
+                           "climbing_cutting": "only CV reasons containing 'climb'"},
+        "not_visual_classes": [c for c in SENSOR_CLASSES if c not in fusion.VISUAL_CLASSES],
+        "simulated_prefix": fusion.SIM_PREFIX,
+    }
+
+
 @app.get("/nodes")
 def nodes():
     with lock:
@@ -419,20 +476,22 @@ def _write_snapshot(event_id: int, data: bytes) -> str:
 
 
 def _store_cv_alert(alert: CVAlertIn):
-    """Insert the CV event (idempotent on event_uid). Returns (row, duplicate). CV events never touch `nodes`."""
+    """Insert the CV event (idempotent on event_uid) and link matching sensor alerts.
+    Returns (row, duplicate, updated sensor rows). CV events never touch `nodes`."""
     with lock:
         if alert.event_uid:
             existing = db.get_event_by_uid(conn, alert.event_uid)
             if existing:
-                return existing, True
+                return existing, True, []
         try:
             event_id = db.insert_event(
                 conn, alert.node_id, alert.timestamp.isoformat(), alert.cls, alert.confidence, alert.verified,
-                source="cv", reason=alert.reason, metadata=alert.metadata, event_uid=alert.event_uid)
+                source="cv", reason=alert.reason, metadata=alert.metadata, event_uid=alert.event_uid,
+                received_ts=now_ts())
         except sqlite3.IntegrityError:  # concurrent duplicate that slipped past the lookup
             existing = db.get_event_by_uid(conn, alert.event_uid) if alert.event_uid else None
             if existing:
-                return existing, True
+                return existing, True, []
             raise
         snap = alert.snapshot_bytes()
         if snap:
@@ -440,7 +499,8 @@ def _store_cv_alert(alert: CVAlertIn):
                 db.set_snapshot_path(conn, event_id, _write_snapshot(event_id, snap))
             except OSError as e:  # a disk problem must not lose the alert itself
                 print(f"[cv] snapshot write failed for event {event_id}: {e}")
-        return db.get_event(conn, event_id), False
+        updated = link_cv_event(db.get_event(conn, event_id))
+        return db.get_event(conn, event_id), False, updated
 
 
 @app.get("/ingest/check")
@@ -464,13 +524,16 @@ async def post_cv_alert(request: Request, x_sentrymesh_key: str | None = Header(
         cv_stats["cv_rejected"] += 1
         print(f"[cv] rejected alert: {e.error_count()} validation error(s)")
         raise HTTPException(status_code=422, detail=json.loads(e.json(include_url=False, include_context=False)))
-    row, duplicate = await asyncio.to_thread(_store_cv_alert, alert)
+    row, duplicate, updated = await asyncio.to_thread(_store_cv_alert, alert)
     if duplicate:
         cv_stats["cv_duplicates"] += 1
         return JSONResponse({"id": row["id"], "duplicate": True}, status_code=200)
     cv_stats["cv_stored"] += 1
-    print(f"[cv] stored {alert.node_id} {alert.cls} {alert.confidence:.2f} reason={alert.reason!r}")
+    linked = f" verified sensor alerts {[u['id'] for u in updated]}" if updated else ""
+    print(f"[cv] stored {alert.node_id} {alert.cls} {alert.confidence:.2f} reason={alert.reason!r}{linked}")
     await manager.broadcast({"type": "alert", "data": row})
+    for u in updated:
+        await manager.broadcast({"type": "alert_update", "data": u})
     cam, changed = touch_cv_node(alert.node_id)  # an alert proves the camera link is alive
     if changed:
         await manager.broadcast({"type": "cv_status", "data": cam})
@@ -499,7 +562,9 @@ async def post_cv_heartbeat(request: Request, x_sentrymesh_key: str | None = Hea
 async def ws_alerts(ws: WebSocket):
     """Pushes {"type": "alert", "data": <event row>} and {"type": "node_status", "data": <node>} as they happen.
 
-    Also pushes {"type": "cv_status", "data": <camera>} when a CV camera goes online or offline.
+    Also pushes {"type": "cv_status", "data": <camera>} when a CV camera goes online or offline, and
+    {"type": "alert_update", "data": <event row>} when a stored event changes (a sensor alert verified by a CV
+    Camera event, or a CV event's linked_event_ids). Replace the event with the same id.
     On connect the client first receives {"type": "snapshot", "data": {"nodes": [...], "cv_nodes": [...]}}.
     Send the text "ping" to receive "pong" (keep-alive).
     """

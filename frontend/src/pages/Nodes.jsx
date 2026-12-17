@@ -177,7 +177,7 @@ export default function Nodes() {
                     <div className="flex items-center justify-between py-1">
                       <span className="text-slate-400 flex items-center gap-1.5">
                         <ShieldCheck className="w-3.5 h-3.5 text-slate-500" />
-                        CCTV Verified
+                        Visually verified
                       </span>
                       <span className="font-mono font-bold text-emerald-400">
                         {verifiedPct}%

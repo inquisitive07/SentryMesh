@@ -11,7 +11,7 @@ Examples:
   python ml_node.py --demo --fast               # as fast as possible
   python ml_node.py --demo --fast --no-mqtt     # dry run: print the alert JSON only
   python ml_node.py --wav ml/data/raw/digging/clip1.wav --node node_02
-  python ml_node.py --mic --verified            # mark alerts verified (only when a cloud CCTV check confirms them)
+  python ml_node.py --mic --verified            # sends verified=true (ignored by the backend for real nodes: only a CV Camera link verifies)
 
 Alerts are published only when the gate fires (confidence threshold + consecutive windows), once at onset and then
 every --cooldown seconds while the same activity continues. verified defaults to false: nothing confirms the alert
@@ -150,7 +150,7 @@ def main():
     p.add_argument("--host", default="localhost")
     p.add_argument("--port", type=int, default=1883)
     p.add_argument("--no-mqtt", action="store_true", help="dry run: print alert JSON instead of publishing")
-    p.add_argument("--verified", action="store_true", help="set verified=true on alerts (only with real CCTV confirmation)")
+    p.add_argument("--verified", action="store_true", help="send verified=true (the backend ignores it for real nodes; only a linked CV Camera event verifies)")
     p.add_argument("--threshold", type=float, default=None, help="override the model's confidence threshold")
     p.add_argument("--consecutive", type=int, default=None, help="override consecutive windows needed")
     p.add_argument("--cooldown", type=float, default=5.0, help="seconds between repeat alerts while an activity continues")

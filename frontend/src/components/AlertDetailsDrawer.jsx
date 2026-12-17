@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { X, ShieldCheck, ShieldAlert, Cpu, Radio, Video, Clock, Layers, ArrowUpRight, Camera, ImageOff } from 'lucide-react'
+import { X, ShieldCheck, ShieldAlert, Video, Clock, Layers, ArrowUpRight, Camera, ImageOff, Info } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { ClassBadge, VerificationBadge, SourceBadge } from './StatusBadge'
 import ConfidenceBar from './ConfidenceBar'
@@ -49,9 +49,16 @@ function CvDetails({ event }) {
           <span>Computer-Vision Detection</span>
         </div>
         <p className="text-xs text-slate-300 leading-relaxed">
-          Raised by the edge camera's perimeter rules, independently of the seismic and acoustic sensors.
-          It is not waiting for CCTV confirmation.
+          Raised by the CV Camera's perimeter rules, independently of the seismic and acoustic sensors. It is a
+          visual detection by itself, not an ML sensor prediction.
         </p>
+        {event.linkedEventIds.length > 0 && (
+          <p className="text-xs text-emerald-300 mt-2">
+            This event visually verified sensor alert{event.linkedEventIds.length > 1 ? 's' : ''}{' '}
+            {event.linkedEventIds.map((id) => `#${id}`).join(', ')} (camera covers the node, within ±10 s, class
+            camera-verifiable).
+          </p>
+        )}
         {event.replayed && (
           <p className="text-xs text-amber-300 mt-2" data-testid="cv-replayed-note">
             Replayed: this alert was held on the camera laptop while the network was down and re-sent afterwards.
@@ -108,6 +115,138 @@ function CvDetails({ event }) {
   )
 }
 
+const AGREEMENT_LABEL = {
+  agreed: 'Agreed',
+  no_cv_event: 'No CV event',
+  no_camera: 'No camera',
+  not_visual: 'Not visual',
+  simulated: 'Simulated camera',
+}
+
+function VerificationBox({ event }) {
+  if (event.visuallyVerified) {
+    return (
+      <div className="p-4 rounded-xl border bg-emerald-950/20 border-emerald-500/30 text-emerald-200" data-testid="visual-evidence-box">
+        <div className="flex items-center gap-2 font-semibold text-sm mb-1.5">
+          <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+          <span>Visually verified</span>
+        </div>
+        <p className="text-xs text-slate-300 leading-relaxed mb-2">
+          Linked to a CV Camera event: the camera covers this node, both arrived within ±10 s, and the camera
+          rule supports this class.
+        </p>
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <CvField label="Camera">{event.cvNodeLabel}</CvField>
+          <CvField label="CV event">#{event.cvEventId}</CvField>
+          <CvField label="CV time">{event.cvReceivedAt ? formatDateTime(event.cvReceivedAt) : null}</CvField>
+          <CvField label="CV rule confidence">
+            {event.cvEventConfidence !== null ? `${Math.round(event.cvEventConfidence * 100)}%` : null}
+          </CvField>
+          <div className="col-span-2">
+            <CvField label="CV reason">{event.cvReason}</CvField>
+          </div>
+        </div>
+      </div>
+    )
+  }
+  if (event.simulatedVerified) {
+    return (
+      <div className="p-4 rounded-xl border bg-indigo-950/20 border-indigo-500/30 text-indigo-200">
+        <div className="flex items-center gap-2 font-semibold text-sm mb-1.5">
+          <ShieldCheck className="w-5 h-5 text-indigo-400 shrink-0" />
+          <span>Verified (simulated camera)</span>
+        </div>
+        <p className="text-xs text-slate-300 leading-relaxed">
+          Simulated node: the simulator's camera model set this flag. No real CV Camera event is linked.
+        </p>
+      </div>
+    )
+  }
+  return (
+    <div className="p-4 rounded-xl border bg-slate-900/80 border-slate-700 text-slate-200">
+      <div className="flex items-center gap-2 font-semibold text-sm mb-1.5">
+        <ShieldAlert className="w-5 h-5 text-slate-400 shrink-0" />
+        <span>Not visually verified</span>
+      </div>
+      <p className="text-xs text-slate-300 leading-relaxed">
+        Reason: {event.notVerifiedReason}. The alert is based on the node's acoustic + seismic sensors only.
+      </p>
+    </div>
+  )
+}
+
+function BreakdownRow({ label, hint, children }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-slate-300 font-medium">{label}</span>
+        {children}
+      </div>
+      {hint && <p className="text-[10px] text-slate-500">{hint}</p>}
+    </div>
+  )
+}
+
+// model_prob, consistency and cv_agreement, shown separately (no merged formula). See frontend/README.md.
+function ConfidenceBreakdown({ event }) {
+  return (
+    <div className="p-4 bg-slate-900/90 rounded-xl border border-slate-800 space-y-3.5" data-testid="confidence-breakdown">
+      <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+          <Layers className="w-4 h-4 text-cyan-400" />
+          Confidence breakdown
+        </h4>
+        <span className="text-[10px] text-slate-500 font-mono">Sensor model + CV Camera</span>
+      </div>
+
+      <BreakdownRow label="Model probability" hint="The ML model's probability for the predicted class (mic model or footstep rule strength).">
+        <span className="font-mono font-bold text-cyan-400">{event.confidencePercent}%</span>
+      </BreakdownRow>
+      <ConfidenceBar value={event.modelProb} colorOverride="bg-cyan-500" showValue={false} size="md" />
+
+      <BreakdownRow label="Consistency" hint="Share of the last 5 sensor windows (2.5 s) whose top class was the same class.">
+        <span className="font-mono font-bold text-sky-400">
+          {event.consistencyPercent !== null ? `${event.consistencyPercent}%` : 'not reported'}
+        </span>
+      </BreakdownRow>
+      {event.consistency !== null && (
+        <ConfidenceBar value={event.consistency} colorOverride="bg-sky-500" showValue={false} size="md" />
+      )}
+
+      <BreakdownRow
+        label="CV Camera agreement"
+        hint={event.visuallyVerified ? 'Linked to a CV Camera event (evidence above).' : event.notVerifiedReason}
+      >
+        <span
+          className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
+            event.cvAgreement === 'agreed'
+              ? 'text-emerald-300 bg-emerald-950/60 border-emerald-500/30'
+              : 'text-slate-300 bg-slate-950/60 border-slate-700'
+          }`}
+        >
+          {AGREEMENT_LABEL[event.cvAgreement] || 'Not checked'}
+        </span>
+      </BreakdownRow>
+
+      <div className="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400 leading-relaxed space-y-1" data-testid="score-explainer">
+        <div className="flex items-center gap-1.5 text-slate-300 font-semibold">
+          <Info className="w-3.5 h-3.5 text-slate-400" />
+          How this score is made
+        </div>
+        <p>
+          The score shown for an alert is the model probability. Consistency and CV Camera agreement are qualifiers
+          shown next to it; they are not multiplied or averaged into it.
+        </p>
+        <p>
+          "Detected" uses the threat score (1 - probability of normal/noise, at least 50%). "Visually verified" needs a
+          CV Camera event from a camera covering this node within ±10 s; only walk/run (any person event) and
+          climbing/cutting (a climbing event) can be verified. Digging and vehicles cannot be seen by the camera rules.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 export function AlertDetailsContent({ event, showFullPageLink = true }) {
   if (!event) return null
 
@@ -124,30 +263,8 @@ export function AlertDetailsContent({ event, showFullPageLink = true }) {
         <ThreatSummary event={event} />
       </div>
 
-      {/* Verification & Summary (sensor alerts only; camera alerts use <CvDetails /> below) */}
-      {!event.isCv && (
-      <div
-        className={`p-4 rounded-xl border ${
-          event.verified
-            ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-200'
-            : 'bg-amber-950/20 border-amber-500/30 text-amber-200'
-        }`}
-      >
-        <div className="flex items-center gap-2 font-semibold text-sm mb-1.5">
-          {event.verified ? (
-            <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
-          ) : (
-            <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0" />
-          )}
-          <span>{event.verified ? 'Verified Intrusion' : 'Unverified Alert (Edge Sensors Only)'}</span>
-        </div>
-        <p className="text-xs text-slate-300 leading-relaxed">
-          {event.verified
-            ? 'Confirmed by CCTV analysis: Optical verification cross-referenced with seismic/acoustic signals.'
-            : 'CCTV result not received within timeout – decision made on seismic + acoustic only.'}
-        </p>
-      </div>
-      )}
+      {/* Visual verification (sensor alerts only; camera alerts use <CvDetails /> below) */}
+      {!event.isCv && <VerificationBox event={event} />}
 
       {/* Primary Details Grid */}
       <div className="grid grid-cols-2 gap-3 text-xs">
@@ -165,17 +282,18 @@ export function AlertDetailsContent({ event, showFullPageLink = true }) {
         </div>
 
         <div className="p-3 bg-slate-900/90 rounded-lg border border-slate-800 space-y-1">
-          <span className="text-slate-400 uppercase tracking-wider text-[10px]">Classification</span>
+          <span className="text-slate-400 uppercase tracking-wider text-[10px]">
+            {event.isCv ? 'Classification' : 'Predicted'}
+          </span>
           <div className="flex flex-wrap items-center gap-1.5 text-slate-300">
-            {!event.isCv && <span>likely</span>}
             <ClassBadge cls={event.class} size="sm" />
-            {!event.isCv && <span className="font-mono">({event.confidencePercent}%)</span>}
+            {!event.isCv && <span>{event.predictedText}</span>}
           </div>
         </div>
 
         <div className="p-3 bg-slate-900/90 rounded-lg border border-slate-800 space-y-1">
           <span className="text-slate-400 uppercase tracking-wider text-[10px]">
-            {event.isCv ? 'Source' : 'Fused Confidence'}
+            {event.isCv ? 'Source' : 'Score (model probability)'}
           </span>
           <div className="pt-1">
             {event.isCv ? <SourceBadge source="cv" size="sm" /> : <ConfidenceBar value={event.confidence} size="md" />}
@@ -186,76 +304,7 @@ export function AlertDetailsContent({ event, showFullPageLink = true }) {
       {event.isCv ? (
         <CvDetails event={event} />
       ) : (
-      /* Sensor Breakdown (sensor alerts only) */
-      <div className="p-4 bg-slate-900/90 rounded-xl border border-slate-800 space-y-3.5">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-            <Layers className="w-4 h-4 text-cyan-400" />
-            Sensor Breakdown
-          </h4>
-          <span className="text-[10px] text-slate-500 font-mono">Edge + Camera Fusion</span>
-        </div>
-
-        {/* 1. Seismic Sensor */}
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs">
-            <Cpu className="w-3.5 h-3.5 text-indigo-400" />
-            <span className="text-slate-300 font-medium">Piezo Vibration (Seismic)</span>
-          </div>
-          <ConfidenceBar
-            value={event.seismicConfidence}
-            colorOverride="bg-indigo-500"
-            emptyText="Not available yet"
-          />
-        </div>
-
-        {/* 2. Acoustic Sensor */}
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs">
-            <Radio className="w-3.5 h-3.5 text-sky-400" />
-            <span className="text-slate-300 font-medium">Acoustic Microphone</span>
-          </div>
-          <ConfidenceBar
-            value={event.acousticConfidence}
-            colorOverride="bg-sky-500"
-            emptyText="Not available yet"
-          />
-        </div>
-
-        {/* 3. CCTV Video */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2">
-              <Video className="w-3.5 h-3.5 text-purple-400" />
-              <span className="text-slate-300 font-medium">CCTV (camera laptop) Video Analysis</span>
-            </div>
-            {event.cctvClass && (
-              <span className="text-[10px] font-mono text-purple-300 bg-purple-950/60 px-1.5 py-0.5 rounded border border-purple-500/30">
-                {event.cctvClass}
-              </span>
-            )}
-          </div>
-          <ConfidenceBar
-            value={event.cctvConfidence}
-            colorOverride="bg-purple-500"
-            emptyText="Not available yet"
-          />
-        </div>
-
-        {/* 4. Final Fused Confidence */}
-        <div className="pt-2 border-t border-slate-800/80 space-y-1">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-200 font-bold">Overall Fused Decision</span>
-            <span className="font-mono font-bold text-cyan-400">{event.confidencePercent}%</span>
-          </div>
-          <ConfidenceBar
-            value={event.confidence}
-            colorOverride="bg-cyan-500"
-            showValue={false}
-            size="lg"
-          />
-        </div>
-      </div>
+      <ConfidenceBreakdown event={event} />
       )}
 
       {/* Timestamps & Telemetry Latency */}

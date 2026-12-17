@@ -1,6 +1,5 @@
 import React from 'react'
-import { ClassBadge, VerificationBadge, SourceBadge } from './StatusBadge'
-import ConfidenceBar from './ConfidenceBar'
+import { ClassBadge, VerificationBadge } from './StatusBadge'
 import { formatTime, formatRelativeTime } from '../utils/time'
 import { ChevronRight, ShieldAlert, Sparkles } from 'lucide-react'
 
@@ -43,9 +42,9 @@ export default function AlertsTable({
           <tr className="border-b border-slate-800 bg-slate-950/60 text-slate-400 font-medium uppercase tracking-wider">
             <th className="py-3 px-4">Time</th>
             <th className="py-3 px-4">Node</th>
-            <th className="py-3 px-4">Classification</th>
-            <th className="py-3 px-4 min-w-[130px]">Confidence</th>
-            <th className="py-3 px-4">Verification / Source</th>
+            <th className="py-3 px-4" title="Sensor activity: threat score of at least 50%">Detected</th>
+            <th className="py-3 px-4" title="The ML model's class guess (CV Camera rows: the rule that fired)">Predicted</th>
+            <th className="py-3 px-4" title="Visually verified only when linked to a CV Camera event">Visual verification</th>
             <th className="py-3 px-3 text-right"></th>
           </tr>
         </thead>
@@ -87,38 +86,56 @@ export default function AlertsTable({
                   </span>
                 </td>
 
-                {/* Classification badge (CV rows also show which rule fired) */}
-                <td className="py-3 px-4 whitespace-nowrap">
-                  <ClassBadge cls={ev.class} size="sm" />
-                  {ev.isCv && ev.reason && (
-                    <div className="text-[10px] text-slate-400 mt-1 max-w-[220px] truncate" title={ev.reason}>
-                      {ev.reason}
-                    </div>
-                  )}
-                </td>
-
-                {/* Confidence Bar */}
-                <td className="py-3 px-4 whitespace-nowrap">
-                  <div className="w-28">
-                    <ConfidenceBar value={ev.confidence} size="sm" />
-                  </div>
-                </td>
-
-                {/* Verification Badge */}
+                {/* Detected: sensor activity (threat score); CV rows are visual detections */}
                 <td className="py-3 px-4 whitespace-nowrap">
                   {ev.isCv ? (
-                    // CV alerts are not sensor alerts waiting for CCTV confirmation, so no "Unverified – sensors only"
-                    <div className="flex flex-col items-start gap-1">
-                      <SourceBadge source="cv" size="sm" />
-                      {ev.replayed && (
-                        <span className="text-[10px] text-amber-400/90" title="Re-sent from the camera's offline spool">
-                          replayed
-                        </span>
-                      )}
-                    </div>
+                    <span className="text-cyan-300 font-medium">CV Camera detection</span>
                   ) : (
-                    <VerificationBadge verified={ev.verified} size="sm" />
+                    <span className={ev.detected ? 'text-rose-300 font-semibold' : 'text-slate-400'}>
+                      {ev.detectedText}
+                    </span>
                   )}
+                </td>
+
+                {/* Predicted: ML class guess ("likely <class> (xx%)" / "type unclear"); CV rows show the rule */}
+                <td className="py-3 px-4 whitespace-nowrap">
+                  <ClassBadge cls={ev.class} size="sm" />
+                  {ev.isCv ? (
+                    ev.reason && (
+                      <div className="text-[10px] text-slate-400 mt-1 max-w-[220px] truncate" title={ev.reason}>
+                        {ev.reason}
+                      </div>
+                    )
+                  ) : (
+                    <div className="text-[10px] text-slate-400 mt-1">{ev.predictedText}</div>
+                  )}
+                </td>
+
+                {/* Visual verification: green only with a linked CV Camera event */}
+                <td className="py-3 px-4 whitespace-nowrap">
+                  <div className="flex flex-col items-start gap-1">
+                    <VerificationBadge event={ev} size="sm" />
+                    {ev.visuallyVerified && (
+                      <span className="text-[10px] text-emerald-400/90 max-w-[220px] truncate" title={ev.cvReason || ''}>
+                        {ev.cvNodeLabel}: {ev.cvReason}
+                      </span>
+                    )}
+                    {!ev.isCv && !ev.verified && ev.notVerifiedReason && (
+                      <span className="text-[10px] text-slate-500 max-w-[220px] truncate" title={ev.notVerifiedReason}>
+                        {ev.notVerifiedReason}
+                      </span>
+                    )}
+                    {ev.isCv && ev.linkedEventIds.length > 0 && (
+                      <span className="text-[10px] text-emerald-400/90">
+                        verified {ev.linkedEventIds.map((id) => `#${id}`).join(', ')}
+                      </span>
+                    )}
+                    {ev.isCv && ev.replayed && (
+                      <span className="text-[10px] text-amber-400/90" title="Re-sent from the camera's offline spool">
+                        replayed
+                      </span>
+                    )}
+                  </div>
                 </td>
 
                 {/* Action Arrow */}

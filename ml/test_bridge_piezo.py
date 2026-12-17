@@ -2,7 +2,10 @@
 import numpy as np
 
 from config import FS, WIN
-from live_mic_bridge import PiezoAnalyzer, ProbaSmoother, piezo_fields, telemetry_packet, threat_score
+from collections import deque
+
+from live_mic_bridge import (CONSISTENCY_WINDOWS, PiezoAnalyzer, ProbaSmoother, piezo_fields, telemetry_packet,
+                             threat_score, window_consistency)
 
 RNG = np.random.default_rng(0)
 
@@ -78,3 +81,16 @@ def test_threat_score_is_one_minus_noise_and_in_telemetry():
     t = telemetry_packet("node_01", 0.01, 0.002, 0.01, 0.002, "digging", 0.8, None, 0.734)
     assert t["threat"] == 0.73
     assert "threat" not in telemetry_packet("node_01", 0.01, 0.002, 0.01, 0.002, "digging", 0.8)
+
+
+def test_consistency_is_share_of_last_5_windows_with_the_alert_class():
+    hist = deque(maxlen=CONSISTENCY_WINDOWS)
+    assert window_consistency(hist, "walk_run") is None          # no window yet
+    for c in ["normal_noise", "digging", "walk_run", "walk_run", "walk_run", "walk_run"]:
+        hist.append(c)
+    assert len(hist) == 5                                         # oldest (normal_noise) dropped
+    assert window_consistency(hist, "walk_run") == 0.8
+    assert window_consistency(hist, "digging") == 0.2
+    assert window_consistency(hist, "vehicle") == 0.0
+    assert window_consistency(deque(["walk_run"] * 3, maxlen=5), "walk_run") == 1.0
+    assert window_consistency(deque(["a", "b", "a"], maxlen=5), "a") == 0.67   # 2 decimals

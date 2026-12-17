@@ -6,7 +6,8 @@ at 4 kHz over USB. This script:
   2. every 0.5 s classifies the latest 1 s window with the mic model (same features as training)
   3. treats near-silent windows as Normal/Noise without running the model
   4. applies the alert gate: the same intrusion class on 2 windows in a row with confidence >= --conf
-  5. publishes the alert in the backend's format on sentrymesh/<node>/alert (verified=false: no CCTV yet)
+  5. publishes the alert in the backend's format on sentrymesh/<node>/alert (verified=false: only the backend sets
+     verified, when a CV Camera event confirms the alert; backend/fusion.py)
   6. sends status online/offline and heartbeats so the node shows on the dashboard
   7. every 0.5 s publishes telemetry on sentrymesh/<node>/telemetry in the simulator nodes' format (for the
      correlator; the backend ignores it): {"node_id","timestamp","vib_level","aud_level","noise_floor",
@@ -63,6 +64,9 @@ at 4 kHz over USB. This script:
      (5 s; reset on a quiet window), summed into background / person / tool (dig + cut) / vehicle; shown as
      "group tool 72%" or "group type unclear (tool 45%)" when the top group is under 0.6. Mic alerts add "group"
      (or "unclear") and "group_conf". Display only: alert class, gate and threat score unchanged.
+ 20. Consistency: every alert (mic and footstep) carries "consistency" = share of the last 5 windows (2.5 s, quiet
+     windows count as normal_noise) whose top class equals the alert class, 2 decimals. Cleared with the other
+     histories on a link gap or a recalibration. Shown on the dashboard next to the model probability (confidence).
 
 Run (broker + backend + dashboard running, Serial Monitor CLOSED):
     python live_mic_bridge.py --port COM12
@@ -212,6 +216,14 @@ class ProbaSmoother:
     def __call__(self, proba):
         self.hist.append(np.asarray(proba, dtype=float))
         return np.mean(self.hist, axis=0)
+
+
+CONSISTENCY_WINDOWS = 5
+
+
+def window_consistency(history, cls):
+    """Share of the windows in `history` (top classes, newest last) equal to cls; None if there is no history."""
+    return round(sum(c == cls for c in history) / len(history), 2) if history else None
 
 
 GROUP_OF_CODE = {"normal_noise": "background", "walk_run": "person", "digging": "tool", "climbing_cutting": "tool",
@@ -488,6 +500,7 @@ def main():
     baseline, calib = None, []
     piezo_base, piezo_calib, piezo_wins = None, [], []
     run_cls, run_len = None, 0
+    top_hist = deque(maxlen=CONSISTENCY_WINDOWS)     # top class of the last 5 windows, for "consistency" (20)
     last_alert = {}
     keys = Keys()
     print(f"Calibrating: keep the box still and quiet for {a.calib_s:g} s... (later: press r, or publish "
@@ -501,6 +514,7 @@ def main():
                 if udp.take_gap():         # samples missing: drop every window that would span the gap
                     mic_buf.clear(); piezo_buf.clear(); since_last = 0
                     smoother.reset(); run_cls, run_len = None, 0
+                    top_hist.clear()
                     if footsteps:
                         footsteps.reset()
                     st = udp.stats.summary()
@@ -522,6 +536,7 @@ def main():
                     pub.recalibrate.clear()
                 baseline, calib, piezo_calib, piezo_wins = None, [], [], []
                 smoother.reset(); run_cls, run_len = None, 0
+                top_hist.clear()
                 if footsteps:
                     footsteps.reset()
                 print(f"{datetime.now().strftime('%H:%M:%S')}  RECALIBRATING: keep the box still and quiet for "
@@ -574,6 +589,7 @@ def main():
                 threat = threat_score(proba, list(classes))
                 grp = groups(raw) if groups else None
 
+            top_hist.append(cls)
             link = udp.stats.summary() if udp else None
             if pub and not a.no_telemetry:
                 tel = telemetry_packet(a.node, rms, prms, baseline, piezo_base, cls,
@@ -612,12 +628,14 @@ def main():
                           "class": cls, "confidence": round(conf, 2), "verified": False, "source": "mic",
                           "vibration": pz["level"], "vib_class": pz["vib_class"], "vib_conf": pz["vib_conf"],
                           "threat": None if threat is None else round(threat, 2)}
-                if grp:      # extra fields (the backend ignores them)
+                if grp:      # extra fields (stored by the backend for the dashboard)
                     packet.update(group=grp[0] if grp[2] else "unclear", group_conf=round(grp[1], 2))
+                packet["consistency"] = window_consistency(top_hist, cls)
                 line += "   >>> ALERT"
             elif step and time.time() - last_alert.get(WALK, 0) > a.cooldown:
                 last_alert[WALK] = time.time()
                 packet = footstep_alert(a.node, step, pz)
+                packet["consistency"] = window_consistency(top_hist, WALK)
                 line += f"   >>> ALERT Walk/Run (footsteps, vibration {step['strength']:.0%})"
             if packet:
                 line += " sent to dashboard" if pub else " (not sent: --no-mqtt)"

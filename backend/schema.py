@@ -33,8 +33,22 @@ class Alert(BaseModel):
     # Optional node threat score (node_01 bridge: 1 - P(normal_noise)), 0-1. Absent = not reported.
     # A malformed or out-of-range value is dropped, never rejects the alert.
     threat: float | None = None
+    # Optional bridge fields (node_01), all lenient like threat (a bad value is dropped, never rejects the alert):
+    #   consistency  share (0-1) of the last 5 windows whose top class equals the alert class
+    #   group        4-group display: background | person | tool | vehicle | unclear ("type unclear")
+    #   group_conf   probability of that group (0-1)
+    # `verified` is accepted for compatibility, but the backend ignores it for real nodes: only a linked CV Camera
+    # event verifies a sensor alert (fusion.py). Simulated nodes (sim_*) keep it.
+    consistency: float | None = None
+    group: str | None = None
+    group_conf: float | None = None
 
-    @field_validator("threat", mode="before")
+    @field_validator("group", mode="before")
+    @classmethod
+    def _group_or_none(cls, v):
+        return v.strip().lower() if isinstance(v, str) and 0 < len(v.strip()) <= 16 else None
+
+    @field_validator("threat", "consistency", "group_conf", mode="before")
     @classmethod
     def _unit_float_or_none(cls, v):
         if isinstance(v, bool) or not isinstance(v, (int, float, str)):

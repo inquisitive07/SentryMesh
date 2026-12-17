@@ -109,7 +109,7 @@ export default function Alerts() {
           return false
         }
 
-        // Verification filter: "verified by CCTV" only means something for sensor alerts,
+        // Verification filter: "visually verified" (linked CV Camera event) only means something for sensor alerts,
         // so camera alerts are left to the source filter instead of counting as "unverified".
         if (!ev.isCv) {
           if (verifiedFilter === 'verified' && !ev.verified) {
