@@ -126,14 +126,14 @@ Every sensor alert is shown with three separate statuses (alerts table, drawer, 
 |---|---|---|
 | **Detected** | Sensor activity: the node's threat score (1 - P(normal/noise)) is at least 50% | `Detected · threat 87%` (`Weak activity · threat 30%` below 50%; plain `Detected` if the node sends no threat score) |
 | **Predicted** | The ML model's class guess | `likely Walk/Run (71%)`, or `type unclear` when the bridge's 4-group display is under 60% |
-| **Visually verified** | ONLY when the backend linked the alert to a CV Camera event | Camera, CV time and CV reason as evidence. Otherwise `Not visually verified` + why |
+| **Visually verified** | ONLY when the backend linked the alert to a CV Camera event | Camera, CV time and CV reason as evidence. Otherwise just `Not visually verified` (no reason is shown) |
 
 CV Camera events (source `cv`) are visual detections by themselves: they show `CV Camera detection` and the rule
 that fired, never an ML prediction. Simulated nodes (`sim_*`) keep the simulator's flag and show
 `Verified (simulated camera)`. A sensor alert is never styled as camera-confirmed without a linked CV event id
 (`cv_event_id`); older rows with `verified=1` but no link show as not visually verified.
 
-Why an alert is not visually verified (`cv_agreement` from the backend):
+Backend `cv_agreement` values (for reference only; the dashboard does not show the reason, only `Camera: confirmed` / `not confirmed`):
 
 | `cv_agreement` | Text |
 |---|---|
@@ -153,7 +153,7 @@ The drawer shows three numbers separately; they are **not** merged into one form
    minimum-confidence slider, CSV).
 2. **Consistency** (`consistency`, optional): share of the last 5 sensor windows (2.5 s) whose top class was the
    alert class. `not reported` for nodes that don't send it.
-3. **CV Camera agreement** (`cv_agreement`): `agreed` (linked CV event), `no_cv_event`, `no_camera` or `not_visual`.
+3. **Camera** (`cv_agreement`): shown as `confirmed` (linked CV event) or `not confirmed`.
 
 Consistency and CV Camera agreement are qualifiers shown next to the score, not factors in it.
 

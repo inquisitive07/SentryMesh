@@ -223,7 +223,7 @@ export function EventProvider({ children }) {
               ? `Visually verified by ${alert.cvNodeLabel}: ${alert.cvReason}`
               : alert.simulatedVerified
                 ? 'Verified (simulated camera)'
-                : `Not visually verified (${alert.notVerifiedReason})`
+                : 'Not visually verified'
             addToast({
               title: `${alert.detectedText} at ${alert.nodeLabel}`,
               message: `Predicted: ${alert.predictedText} – ${verifiedText}`,

@@ -9,7 +9,7 @@ import { TIPS } from '../utils/labels'
  *   Detected           sensor activity: threat (1 - P(normal_noise)) >= 50%, with the threat %
  *   Predicted          ML class guess: "likely <class> (xx%)" or "type unclear"
  *   Visually verified  only when linked to a CV Camera event (camera, time, CV reason as evidence);
- *                      otherwise "Not visually verified" + why
+ *                      otherwise just "Not visually verified" (no reason shown)
  * CV Camera events are visual by themselves: they show "CV Camera detection" and the rule that fired.
  */
 export default function ThreatSummary({ event, size = 'md' }) {
@@ -76,7 +76,7 @@ export default function ThreatSummary({ event, size = 'md' }) {
       ) : (
         <div className={`flex items-center gap-1.5 text-amber-200/90 ${line}`}>
           <ShieldAlert className={`${icon} text-amber-400 shrink-0`} />
-          <span>Not visually verified: {event.notVerifiedReason}</span>
+          <span>Not visually verified</span>
         </div>
       )}
     </div>

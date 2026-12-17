@@ -19,8 +19,7 @@ export default function CameraStatus({ cameras = [] }) {
         <div className="flex items-start gap-2 text-xs text-slate-400">
           <span className="mt-1 inline-flex rounded-full h-2 w-2 bg-slate-500 shrink-0" />
           <p>
-            No camera connected yet. Alerts can't be visually verified until the camera starts sending to the
-            backend.
+            No camera connected yet.
           </p>
         </div>
       ) : (
@@ -52,7 +51,7 @@ export default function CameraStatus({ cameras = [] }) {
                       ]
                         .filter(Boolean)
                         .join(' · ') || 'Watching the fence'
-                    : `${cam.last_seen ? `Last contact ${formatRelativeTime(cam.last_seen)}. ` : ''}New alerts can't be visually verified while it is offline.`}
+                    : cam.last_seen ? `Last contact ${formatRelativeTime(cam.last_seen)}` : 'No recent contact'}
                 </p>
               </li>
             )
