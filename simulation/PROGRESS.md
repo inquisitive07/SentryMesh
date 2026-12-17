@@ -93,7 +93,10 @@ tuning storm FA/h 2.92 -> 0.43; the 60 s median absorbs a stationary intruder. v
   fields (`vibration`, `vib_class`, `vib_conf`; telemetry `piezo_health`) reported only. Piezo classifier 74% on
   SIMULATED test only (field session piezo not ground-coupled: 0.21).
 - `piezo_health` in heartbeats -> backend `nodes.piezo_health` + dashboard badge. Threat = 1 - P(normal_noise)
-  (smoothed) in telemetry + alert (LORO AUC 0.86); dashboard "Threat detected". Status stays "online"/"offline".
+  (smoothed) in telemetry + alert (LORO AUC 0.85); dashboard "Threat detected". Status stays "online"/"offline".
+- Report figures (12-17): `ml/make_figures_report.py` -> `ml/outputs/real/figures/` (+README), from saved results only.
+  threat_eval re-run to save scores (`threat_scores.npz`): deterministic, but LORO now 0.84 window / 0.91 take /
+  AUC 0.85 (was 0.85 / 0.93 / 0.86, not reproducible); ml/README table updated.
 
 ## Wi-Fi node (2026-12-11): ESP32 streams over UDP (or TCP), laptop stays the gateway
 - Packet = USB format + uint32 seq (806 B). Firmware: 4 kHz hw timer -> sampler on core 1, 16-slot queue; NOT compiled.
