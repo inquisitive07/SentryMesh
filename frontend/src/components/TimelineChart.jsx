@@ -25,7 +25,7 @@ export default function TimelineChart({ events = [] }) {
       <div className="flex items-center justify-between mb-2">
         <div>
           <h3 className="text-sm font-semibold text-slate-200">Alerts Over Time (24h)</h3>
-          <p className="text-xs text-slate-400">Hourly volume: CCTV Verified vs Sensor Unverified</p>
+          <p className="text-xs text-slate-400">Hourly volume: visually verified (CV Camera) vs not visually verified</p>
         </div>
         <div className="flex items-center gap-3 text-xs">
           <span className="font-mono text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
@@ -97,14 +97,14 @@ export default function TimelineChart({ events = [] }) {
             {/* Stacked Bars: Verified (green/emerald) + Unverified (amber) */}
             <Bar
               dataKey="verified"
-              name="Verified by CCTV"
+              name="Visually verified (CV Camera)"
               stackId="a"
               fill="#10b981"
               radius={[0, 0, 0, 0]}
             />
             <Bar
               dataKey="unverified"
-              name="Unverified (Sensors)"
+              name="Not visually verified"
               stackId="a"
               fill="#f59e0b"
               radius={[3, 3, 0, 0]}

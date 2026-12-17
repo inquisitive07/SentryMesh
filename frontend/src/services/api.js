@@ -1,6 +1,18 @@
 // API client for SentryMesh backend + single event normalization function
 import { getClassLabel, formatNodeName } from '../utils/labels.js'
 
+// Why a sensor alert is not visually verified (backend cv_agreement, see backend/fusion.py)
+export const CV_AGREEMENT_TEXT = {
+  agreed: 'linked to a CV Camera event',
+  no_cv_event: 'no CV Camera event within ±10 s',
+  no_camera: 'no CV Camera covers this node',
+  not_visual: null, // built per class: "<class> can't be verified by camera"
+  simulated: 'simulated camera did not confirm',
+}
+
+// Sensor activity threshold for "Detected" (threat = 1 - P(normal_noise) from the node)
+export const DETECT_THRESHOLD = 0.5
+
 export const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || 'http://localhost:8000'
 
 /**
@@ -47,6 +59,41 @@ export function normalizeEvent(raw) {
   const hasSnapshot = Boolean(raw.has_snapshot)
   const reason = raw.reason || null
 
+  // ---- Status model: Detected (sensor activity) / Predicted (ML class) / Visually verified (CV Camera link) ----
+  // "Visually verified" requires a linked CV event id. A sensor alert with verified=1 but no link (older data) is
+  // NOT shown as verified. Simulated nodes (sim_*) carry the simulator's own camera flag ("simulated camera").
+  const isSimulated = String(raw.node_id || '').startsWith('sim_')
+  const rawVerified = isVerified
+  const cvEventId = isCv ? null : num(raw.cv_event_id)
+  const visuallyVerified = !isCv && rawVerified && cvEventId !== null
+  const simulatedVerified = !isCv && rawVerified && isSimulated && cvEventId === null
+  const cvAgreement = isCv ? null : raw.cv_agreement || (isSimulated ? 'simulated' : null)
+  const consistency = num(raw.consistency)
+  const group = typeof raw.group === 'string' ? raw.group : null
+  const typeUnclear = group === 'unclear'
+
+  const threatPercent = threat === null ? null : Math.round(threat * 100)
+  const detected = isCv ? null : threat === null ? raw.class !== 'normal_noise' : threat >= DETECT_THRESHOLD
+  const detectedText = isCv
+    ? null
+    : threat === null
+      ? detected ? 'Detected' : 'No sensor activity'
+      : detected ? `Detected · threat ${threatPercent}%` : `Weak activity · threat ${threatPercent}%`
+  const predictedText = isCv ? null : typeUnclear ? 'type unclear' : `likely ${classLabel} (${confidencePercent}%)`
+
+  let verificationText
+  let notVerifiedReason = null
+  if (isCv) verificationText = 'CV Camera detection'
+  else if (visuallyVerified) verificationText = 'Visually verified'
+  else if (simulatedVerified) verificationText = 'Verified (simulated camera)'
+  else {
+    verificationText = 'Not visually verified'
+    notVerifiedReason =
+      cvAgreement === 'not_visual'
+        ? `${classLabel} can't be verified by camera`
+        : CV_AGREEMENT_TEXT[cvAgreement] || 'not checked (alert from before camera verification)'
+  }
+
   return {
     id: raw.id,
     nodeId: raw.node_id,
@@ -55,7 +102,9 @@ export function normalizeEvent(raw) {
     classLabel,
     confidence: confidence,
     confidencePercent: confidencePercent,
-    verified: isVerified,
+    // verified = visually verified (linked CV event) or, for sim_* nodes, the simulated camera's flag.
+    // CV Camera events keep their own flag (they are visual by themselves).
+    verified: isCv ? isVerified : visuallyVerified || simulatedVerified,
     timestamp: raw.timestamp,
     receivedAt: raw.received_at,
     // Modality details
@@ -65,9 +114,34 @@ export function normalizeEvent(raw) {
     cctvClass,
     // Threat view: "Threat detected" + "likely <class> (conf)"
     threat,
-    threatPercent: threat === null ? null : Math.round(threat * 100),
+    threatPercent,
     isThreat: raw.class !== 'normal_noise',
-    likelyText: isCv && reason ? `${reason} (${confidencePercent}%)` : `likely ${classLabel} (${confidencePercent}%)`,
+    likelyText: isCv ? (reason ? `${reason} (${confidencePercent}%)` : `CV Camera detection (${confidencePercent}%)`) : predictedText,
+    // Status model (see above)
+    detected,
+    detectedText,
+    predictedText,
+    typeUnclear,
+    group,
+    groupConf: num(raw.group_conf),
+    isSimulated,
+    visuallyVerified,
+    simulatedVerified,
+    verificationText,
+    notVerifiedReason,
+    // Confidence breakdown: model_prob (= confidence), consistency, cv_agreement
+    modelProb: confidence,
+    consistency,
+    consistencyPercent: consistency === null ? null : Math.round(consistency * 100),
+    cvAgreement,
+    // Evidence of the linked CV Camera event (sensor alerts) / sensor alerts this CV event verified (CV events)
+    cvEventId,
+    cvReason: raw.cv_reason || null,
+    cvEventConfidence: num(raw.cv_confidence),
+    cvNodeId: raw.cv_node_id || null,
+    cvNodeLabel: raw.cv_node_id ? formatNodeName(raw.cv_node_id) : null,
+    cvReceivedAt: raw.cv_received_at || null,
+    linkedEventIds: Array.isArray(raw.linked_event_ids) ? raw.linked_event_ids : [],
     // CV camera fields (null / false for sensor events)
     source,
     isCv,

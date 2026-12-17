@@ -33,45 +33,47 @@ function formatSqliteDate(d) {
   return `${Y}-${M}-${D} ${h}:${m}:${s}`
 }
 
+// Same camera verification rules as the backend (backend/fusion.py, camera_map.json): only node_01 is covered by a
+// camera, only walk_run / climbing_cutting are camera-verifiable, and verified=1 always comes with a linked CV event.
+const MOCK_CAMERA_COVERS = { node_01: 'cam_01' }
+const VISUAL = { walk_run: 'CROSSED INTO RESTRICTED AREA', climbing_cutting: 'CLIMBING WALL' }
+
 export function createRawMockEvent(id, timestampDate, nodeId = null, cls = null, verified = null) {
   const d = timestampDate || new Date()
   const selectedNode = nodeId || NODES[Math.floor(Math.random() * NODES.length)]
   const selectedClass = cls || getRandomClass()
   const isNormal = selectedClass === 'normal_noise'
-  
-  // Normal noise is typically not verified by CCTV
-  const isVerified = verified !== null 
-    ? (verified ? 1 : 0) 
-    : (isNormal ? 0 : (Math.random() > 0.35 ? 1 : 0))
+  const cam = MOCK_CAMERA_COVERS[selectedNode] || null
+  const visual = Boolean(VISUAL[selectedClass])
 
-  const fusedConf = getRandomConfidence(selectedClass)
-  
-  // Per-modality confidences for demo preview:
-  const seismicConf = +(fusedConf + (Math.random() * 0.12 - 0.06)).toFixed(2)
-  const acousticConf = +(fusedConf + (Math.random() * 0.14 - 0.07)).toFixed(2)
-  
-  // CCTV confidence: only present if verified
-  const cctvConf = isVerified === 1 
-    ? +(fusedConf + (Math.random() * 0.08 - 0.03)).toFixed(2) 
-    : null
-  const cctvCls = isVerified === 1 ? selectedClass : null
+  let agreement = !visual ? 'not_visual' : !cam ? 'no_camera' : 'no_cv_event'
+  const wantVerified = verified !== null ? Boolean(verified) : Math.random() > 0.35
+  const linked = agreement === 'no_cv_event' && wantVerified
+  if (linked) agreement = 'agreed'
 
+  const conf = getRandomConfidence(selectedClass)
   // Received at is roughly 100-800ms after timestamp
   const receivedDate = new Date(d.getTime() + Math.floor(120 + Math.random() * 450))
+  const cvReceived = new Date(receivedDate.getTime() + Math.floor(Math.random() * 6000))
 
   return {
     id,
     node_id: selectedNode,
     timestamp: d.toISOString(),
     class: selectedClass,
-    confidence: Math.min(0.99, Math.max(0.40, fusedConf)),
-    verified: isVerified,
+    confidence: Math.min(0.99, Math.max(0.40, conf)),
+    verified: linked ? 1 : 0,
     received_at: formatSqliteDate(receivedDate),
-    // Optional per-modality breakdown for preview
-    cctv_class: cctvCls,
-    cctv_confidence: cctvConf ? Math.min(0.99, Math.max(0.40, cctvConf)) : null,
-    seismic_confidence: Math.min(0.99, Math.max(0.35, seismicConf)),
-    acoustic_confidence: Math.min(0.99, Math.max(0.35, acousticConf)),
+    threat: isNormal ? +(Math.random() * 0.3).toFixed(2) : +(0.55 + Math.random() * 0.44).toFixed(2),
+    consistency: +[0.4, 0.6, 0.8, 1.0][Math.floor(Math.random() * 4)].toFixed(2),
+    group: Math.random() < 0.15 ? 'unclear' : null,
+    group_conf: null,
+    cv_agreement: agreement,
+    cv_event_id: linked ? 10000 + id : null,
+    cv_reason: linked ? VISUAL[selectedClass] : null,
+    cv_confidence: linked ? 0.9 : null,
+    cv_node_id: linked ? cam : null,
+    cv_received_at: linked ? formatSqliteDate(cvReceived) : null,
   }
 }
 
@@ -88,7 +90,7 @@ export function generateInitialMockEvents(count = 60) {
     count,
     new Date(now - 12 * 1000),
     'node_01',
-    'digging',
+    'walk_run',
     1
   ))
 

@@ -22,8 +22,8 @@ export default function FenceLine({
   }
 
   // Determine state for each node:
-  // Red pulsing = verified alert in the last 60 s
-  // Amber = unverified alert in the last 60 s
+  // Red pulsing = visually verified alert (linked CV Camera event) in the last 60 s
+  // Amber = alert not visually verified in the last 60 s
   // Green = quiet (online, but no alert in last 60s or only normal_noise)
   // Grey = offline (no event in last 60s)
   function getNodeStatus(node) {
@@ -45,7 +45,7 @@ export default function FenceLine({
       if (lastEv.verified) {
         return {
           state: 'verified_alert',
-          label: 'Verified Intrusion',
+          label: 'Visually verified alert',
           color: '#ef4444', // Red
           bgClass: 'fill-rose-950 stroke-rose-500',
           dotClass: 'bg-rose-500',
@@ -54,7 +54,7 @@ export default function FenceLine({
       }
       return {
         state: 'unverified_alert',
-        label: 'Unverified Alert',
+        label: 'Alert (not visually verified)',
         color: '#f59e0b', // Amber
         bgClass: 'fill-amber-950 stroke-amber-500',
         dotClass: 'bg-amber-500',
@@ -116,14 +116,14 @@ export default function FenceLine({
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span>
-            <span className="text-slate-300">Unverified Alert (&lt;60s)</span>
+            <span className="text-slate-300">Alert, not visually verified (&lt;60s)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="relative flex h-2.5 w-2.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
             </span>
-            <span className="text-slate-300">Verified Intrusion (&lt;60s)</span>
+            <span className="text-slate-300">Visually verified alert (&lt;60s)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-slate-600 inline-block"></span>
@@ -293,12 +293,6 @@ export default function FenceLine({
             {hoveredNode.lastEvent ? (
               <div className="space-y-1.5">
                 <ThreatSummary event={hoveredNode.lastEvent} size="sm" />
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Verification:</span>
-                  <span className={hoveredNode.lastEvent.verified ? 'text-emerald-400' : 'text-amber-400'}>
-                    {hoveredNode.lastEvent.verified ? 'Verified (CCTV)' : 'Unverified'}
-                  </span>
-                </div>
                 <div className="flex justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-800">
                   <span>Last Seen:</span>
                   <span className="font-mono">

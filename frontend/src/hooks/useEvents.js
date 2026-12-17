@@ -39,6 +39,10 @@ export function EventProvider({ children }) {
 
   // Events & health data
   const [events, setEvents] = useState([])
+  const eventsRef = useRef(events) // latest events, for WebSocket handlers
+  useEffect(() => {
+    eventsRef.current = events
+  }, [events])
   const [health, setHealth] = useState({
     received: 0,
     stored: 0,
@@ -171,19 +175,22 @@ export function EventProvider({ children }) {
           live.forEach((alert) => {
             if (alert.isCv) {
               addToast({
-                title: `CV breach at ${alert.nodeLabel}`,
-                message: `${alert.reason || alert.classLabel} – camera detection (${alert.confidencePercent}%)`,
+                title: `CV Camera detection at ${alert.nodeLabel}`,
+                message: `${alert.reason || alert.classLabel} (${alert.confidencePercent}%)`,
                 type: 'critical',
                 timestamp: new Date(),
                 alertId: alert.id,
               })
               return
             }
-            const verifiedText = alert.verified ? 'Verified by CCTV' : 'Unverified – sensors only'
+            const verifiedText = alert.visuallyVerified
+              ? `Visually verified by ${alert.cvNodeLabel}: ${alert.cvReason}`
+              : alert.simulatedVerified
+                ? 'Verified (simulated camera)'
+                : `Not visually verified (${alert.notVerifiedReason})`
             addToast({
-              title: `Threat detected at ${alert.nodeLabel}` +
-                (alert.threatPercent !== null ? ` (${alert.threatPercent}%)` : ''),
-              message: `${alert.likelyText} – ${verifiedText}`,
+              title: `${alert.detectedText} at ${alert.nodeLabel}`,
+              message: `Predicted: ${alert.predictedText} – ${verifiedText}`,
               type: alert.verified ? 'critical' : 'warning',
               timestamp: new Date(),
               alertId: alert.id,
@@ -213,6 +220,21 @@ export function EventProvider({ children }) {
       }
     },
     [isMuted, addToast]
+  )
+
+  // A stored sensor alert became visually verified (CV Camera event arrived after it): one toast, no beep.
+  const notifyVerified = useCallback(
+    (prevEv, nextEv) => {
+      if (!nextEv || nextEv.isCv || !nextEv.visuallyVerified || prevEv?.visuallyVerified) return
+      addToast({
+        title: `Visually verified: ${nextEv.nodeLabel} alert #${nextEv.id}`,
+        message: `${nextEv.cvNodeLabel}: ${nextEv.cvReason} – Predicted: ${nextEv.predictedText}`,
+        type: 'critical',
+        timestamp: new Date(),
+        alertId: nextEv.id,
+      })
+    },
+    [addToast]
   )
 
   // Initialize mock data when needed
@@ -375,6 +397,14 @@ export function EventProvider({ children }) {
               handleNewAlerts([normalized])
             }
           }
+        } else if (msg.type === 'alert_update') {
+          // A stored event changed (sensor alert visually verified by a CV Camera event, or a CV event's links)
+          const normalized = msg.data ? normalizeEvent(msg.data) : null
+          const old = normalized ? eventsRef.current.find((e) => e.id === normalized.id) : null
+          if (old) {
+            setEvents((prev) => prev.map((e) => (e.id === normalized.id ? normalized : e)))
+            notifyVerified(old, normalized)
+          }
         }
       },
       (status) => {
@@ -389,7 +419,7 @@ export function EventProvider({ children }) {
       disconnect()
       setIsWsConnected(false)
     }
-  }, [mode, isFallback, handleNewAlerts, updateNodesState, updateCvNodes])
+  }, [mode, isFallback, handleNewAlerts, updateNodesState, updateCvNodes, notifyVerified])
 
   // Initial load effect
   useEffect(() => {
