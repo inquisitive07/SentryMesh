@@ -19,6 +19,7 @@ ml/data/*.npz
 ml/data/ESC-50/
 ml/data/emb_cache/
 ml/models/tfhub_cache/
+ml/models/acoustic_device_v2.joblib
 ml/firmware/sensor_stream_wifi/secrets.h
 cv/logs/
 cv/sentrymesh_monitoring.csv

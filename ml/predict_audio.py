@@ -30,9 +30,17 @@ LABELS = {"normal_noise": "Normal/Noise", "walk_run": "Walk/Run", "vehicle": "Ve
 
 
 def load(path):
-    import soundfile as sf
-    audio, sr = sf.read(path, dtype="float32", always_2d=True)
-    return audio.mean(1), sr
+    try:
+        import soundfile as sf
+        audio, sr = sf.read(path, dtype="float32", always_2d=True)
+        return audio.mean(1), sr
+    except ImportError:
+        from scipy.io import wavfile
+        sr, audio = wavfile.read(path)
+        audio = audio.astype(np.float32)
+        if np.max(np.abs(audio)) > 2.0:
+            audio = audio / 32768.0
+        return (audio.mean(1) if audio.ndim > 1 else audio), sr
 
 
 def record(seconds, sr=16000):
@@ -49,10 +57,26 @@ ENSEMBLE_SMALL_WEIGHT = 0.3  # tested on unseen fold 5: best clean accuracy, nea
 
 
 def load_models(a):
+    use_old = getattr(a, "legacy", False) or a.small or a.robust
+    model_ver = getattr(a, "model", "v2")
+    dev_v2 = ROOT / "models" / "acoustic_device_v2.joblib"
+    if not use_old and model_ver != "v1":
+        if dev_v2.exists():
+            try:
+                from features_v2 import EnsemblePredictorV2
+                d = joblib.load(dev_v2)
+                pred = EnsemblePredictorV2(d)
+                print("Model: device-adapted v2 (CNN + MLP + ExtraTrees on augmented device + ESC-50 data)")
+                return dict(models=[], predict_windows=pred.predict_proba_windows,
+                            classes=d["classes"], smooth=d["card"]["smoothing_windows"])
+            except Exception as exc:
+                print(f"WARNING: failed to load {dev_v2.name} ({exc}); falling back to v1")
+        else:
+            print(f"WARNING: {dev_v2.name} not found (run download_v2.py or train_augmented.py); falling back to v1")
     dev = ROOT / "models" / "acoustic_device.joblib"
-    if dev.exists() and not (getattr(a, "legacy", False) or a.small or a.robust):
+    if dev.exists() and not use_old:
         d = joblib.load(dev)
-        print("Model: device-adapted (ESC-50 + recordings through our node)")
+        print("Model: device-adapted v1 (ESC-50 + recordings through our node)")
         return dict(models=[("device", d["model"], 1.0)], classes=d["classes"], smooth=d["card"]["smoothing_windows"])
     small = joblib.load(ROOT / "models" / "acoustic_holdout.joblib")
     robust_path = ROOT / "models" / "acoustic_robust.joblib"
@@ -78,10 +102,14 @@ def classify(audio, sr, bundle, name):
     if not keep:
         print(f"\n{name}: too quiet, nothing to classify")
         return None
-    X = np.array([acoustic_features(w) for w in keep])
     classes = bundle["classes"]
-    parts = [(n, m.predict_proba(X), w) for n, m, w in bundle["models"]]
-    proba = sum(w * p for _, p, w in parts)
+    if "predict_windows" in bundle:
+        proba = bundle["predict_windows"](keep)
+        parts = []
+    else:
+        X = np.array([acoustic_features(w) for w in keep])
+        parts = [(n, m.predict_proba(X), w) for n, m, w in bundle["models"]]
+        proba = sum(w * p for _, p, w in parts)
     print(f"\n=== {name} ===  ({len(keep)} windows of 1 s)")
     print("  per window: " + "  ".join(LABELS[classes[i]] for i in proba.argmax(1)))
     mean = proba.mean(0)
@@ -110,6 +138,7 @@ def main():
     p.add_argument("--small", action="store_true", help="use only the small ESP32-sized Random Forest")
     p.add_argument("--robust", action="store_true", help="use only the robust (augmented, boosted) model")
     p.add_argument("--legacy", action="store_true", help="ignore the device-adapted model (old ESC-50 ensemble)")
+    p.add_argument("--model", choices=("v1", "v2"), default="v2", help="device model version (default v2)")
     a = p.parse_args()
     bundle = load_models(a)
     if a.mic:

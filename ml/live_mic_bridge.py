@@ -298,22 +298,39 @@ class SerialSource:
 class WavSource:
     """Replays an audio file in real time, shaped like the ESP32 stream (for testing without hardware)."""
     def __init__(self, path, realtime=True, lead_s=3.0):
-        import soundfile as sf
         from scipy.signal import resample_poly
         rng = np.random.default_rng(0)
-        info = sf.info(path)
-        if info.channels == 2 and info.samplerate == FS and info.subtype == "PCM_16":
-            a, _ = sf.read(path, dtype="int16", always_2d=True)       # device recording: raw ADC counts
-            self.raw, self.piezo = a[:, 0].astype(np.float32), a[:, 1].astype(np.float32)
-            self.device = True
-        else:
-            a, sr = sf.read(path, dtype="float32", always_2d=True)
-            a = resample_poly(a.mean(1), FS, sr)
-            self.raw = np.clip(1900 + a / (np.max(np.abs(a)) + 1e-9) * 1500, 0, 4095)
-            n = int(lead_s * FS)                                           # quiet lead-in for the calibration
-            self.raw = np.concatenate([np.full(n, 1900.0) + rng.normal(0, 20, n), self.raw])
-            self.piezo = np.round(1950.0 + rng.normal(0, 4, len(self.raw))).astype(np.float32)  # quiet piezo
-            self.device = False
+        try:
+            import soundfile as sf
+            info = sf.info(path)
+            if info.channels == 2 and info.samplerate == FS and info.subtype == "PCM_16":
+                a, _ = sf.read(path, dtype="int16", always_2d=True)
+                self.raw, self.piezo = a[:, 0].astype(np.float32), a[:, 1].astype(np.float32)
+                self.device = True
+            else:
+                a, sr = sf.read(path, dtype="float32", always_2d=True)
+                a = resample_poly(a.mean(1), FS, sr)
+                self.raw = np.clip(1900 + a / (np.max(np.abs(a)) + 1e-9) * 1500, 0, 4095)
+                n = int(lead_s * FS)
+                self.raw = np.concatenate([np.full(n, 1900.0) + rng.normal(0, 20, n), self.raw])
+                self.piezo = np.round(1950.0 + rng.normal(0, 4, len(self.raw))).astype(np.float32)
+                self.device = False
+        except ImportError:
+            from scipy.io import wavfile
+            sr, a = wavfile.read(path)
+            if a.ndim == 2 and a.shape[1] == 2 and sr == FS and a.dtype == np.int16:
+                self.raw, self.piezo = a[:, 0].astype(np.float32), a[:, 1].astype(np.float32)
+                self.device = True
+            else:
+                af = a.astype(np.float32)
+                if np.max(np.abs(af)) > 2.0:
+                    af = af / 32768.0
+                af = resample_poly(af.mean(1) if af.ndim > 1 else af, FS, sr)
+                self.raw = np.clip(1900 + af / (np.max(np.abs(af)) + 1e-9) * 1500, 0, 4095)
+                n = int(lead_s * FS)
+                self.raw = np.concatenate([np.full(n, 1900.0) + rng.normal(0, 20, n), self.raw])
+                self.piezo = np.round(1950.0 + rng.normal(0, 4, len(self.raw))).astype(np.float32)
+                self.device = False
         self.pos, self.realtime = 0, realtime
 
     def read(self):
@@ -430,6 +447,7 @@ def main():
     p.add_argument("--robust", action="store_true", help="use only the robust model")
     p.add_argument("--no-telemetry", action="store_true", help="do not publish telemetry (alerts/heartbeats only)")
     p.add_argument("--legacy", action="store_true", help="old ESC-50 mic models instead of the device-adapted one")
+    p.add_argument("--model", choices=("v1", "v2"), default="v2", help="device mic model version (default v2; v1 fallback)")
     p.add_argument("--no-piezo-model", action="store_true", help="vibration detector only, no piezo classifier")
     a = p.parse_args()
     if sum(x is not None for x in (a.port, a.wav, a.udp, a.tcp)) != 1:
@@ -442,7 +460,7 @@ def main():
     print(f"Preset {preset.upper()}: quiet gate {a.quiet_factor:g}x, calibration {a.calib_s:g} s ({n_calib} windows, "
           f"baseline = {a.calib_pct:g}th percentile)")
 
-    bundle = load_models(SimpleNamespace(small=a.small, robust=a.robust, legacy=a.legacy))
+    bundle = load_models(SimpleNamespace(small=a.small, robust=a.robust, legacy=a.legacy, model=a.model))
     classes = bundle["classes"]
     smoother = ProbaSmoother(bundle.get("smooth", 1))
     if bundle.get("smooth"):
@@ -566,8 +584,11 @@ def main():
                     groups.reset()
                 grp = ("background", 1.0, True) if groups else None
             else:
-                feats = acoustic_features(x)[None, :]
-                raw = sum(wt * m.predict_proba(feats) for _, m, wt in bundle["models"])[0]
+                if "predict_windows" in bundle:
+                    raw = bundle["predict_windows"]([x])[0]
+                else:
+                    feats = acoustic_features(x)[None, :]
+                    raw = sum(wt * m.predict_proba(feats) for _, m, wt in bundle["models"])[0]
                 proba = smoother(raw)
                 k = int(proba.argmax())
                 cls, conf, tag = classes[k], float(proba[k]), "sound"

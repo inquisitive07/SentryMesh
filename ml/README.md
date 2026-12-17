@@ -222,6 +222,23 @@ climbing_cutting, vehicle.
   `real/` recording through it is not a test (it has seen it).
 - Re-run: `python real_eval.py`, `python improve.py`, `python train_device.py` (needs `real/` and the ESC-50 audio).
 
+### v2 verification (augmented ensemble, default `--model v2`)
+
+`models/acoustic_device_v2.joblib` (~118 MB with `compress=3`, gitignored; see `models/README_v2.md` and `download_v2.py`, card: `models/acoustic_device_v2_card.json`) is a 0.40/0.35/0.25 ensemble of `FastConv1D` (32x30 log-mel CNN) + `MLPClassifier` + `ExtraTreesClassifier` (180 spectral/modulation features), trained on 3,304 real + 13,216 augmented real + 1,706 degraded/mixed ESC-50 windows (`augment_dataset.py`, `train_augmented.py`). `live_mic_bridge.py` supports `--model v1|v2` (default `v2`, automatically falling back to `v1` with a warning if the v2 file is missing or fails to load).
+
+- **Honesty / selection bias:** All v2 design choices (models, ensemble weights, 180 features, 32x30 log-mel input, augmentation settings, ESC-50 degradation) were selected **after** seeing held-out results on `ml/real/`, so the reported gains may be partly optimistic. In particular, **spot `A->B` shows no meaningful gain** (`+0.005` under `scikit-learn 1.6.1`, and `-0.028` under `scikit-learn 1.9.1` where `v1` improved on `A->B`, while `v2` itself remained within `0.004` across versions).
+- **Leakage check (`test_v2_leakage.py`):** PASSED across all folds of LORO, spot `A->B`, spot `B->A`, and 5-fold take CV (every augmented copy and mixed noise window comes strictly from training takes/rounds).
+- **Deployment check (`test_v2_deploy.py`):** PASSED (bridge inputs match training `< 1e-6`; latency median ~59 ms, p95 ~64 ms < 200 ms; `torch>=2.0` added to `requirements.txt`; missing/corrupt v2 fallback to v1 tested).
+- **Head-to-head (`compare_v1_v2.py` in `venv`, `scikit-learn==1.9.1` -> `outputs/real/v1_vs_v2.md`; identical splits, `demo_clips` ESC-50 pool, `real/` reused across Phases 5a-5e):**
+
+  | Split | v1 4-grp 5s evt | v2 4-grp 5s evt | delta | v1 Threat AUC | v2 Threat AUC | delta |
+  |---|---|---|---|---|---|---|
+  | LORO | 0.526 | 0.634 | **+0.108** | 0.846 | 0.867 | +0.021 |
+  | A->B | 0.573 | 0.544 | -0.028 | 0.840 | 0.820 | -0.019 |
+  | B->A | 0.436 | 0.522 | +0.086 | 0.835 | 0.892 | +0.057 |
+
+- **Status / Decision:** Wired into `live_mic_bridge.py` (`--model v2` default when `acoustic_device_v2.joblib` is present and loads, automatic fallback to `v1` with a warning otherwise; `--model v1` kept for demo fallback). Note: under `scikit-learn==1.9.1`, `v2` beats `v1` on LORO (+10.8 pts) and `B->A` (+8.6 pts), while `v1`'s `A->B` jump (`0.542 -> 0.573`) puts `v2` slightly behind `v1` on `A->B` (`-0.028` / Threat AUC `-0.019`). Fetch `models/acoustic_device_v2.joblib` via `python download_v2.py` or regenerate locally with `python train_augmented.py`.
+
 ### Threat score (threat vs no threat)
 
 `threat = 1 - P(normal_noise)` from the smoothed device-model probabilities (0 on quiet windows). The bridge adds

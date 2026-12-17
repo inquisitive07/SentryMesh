@@ -1,0 +1,21 @@
+{
+  "data_hash": "d2343da2c17c",
+  "n_real_takes": 56,
+  "n_real_windows": 3304,
+  "n_real_augmented_windows": 13216,
+  "n_esc_augmented_windows": 1706,
+  "total_windows": 18226,
+  "feature_dim": 180,
+  "logmel_shape": [
+    32,
+    30
+  ],
+  "class_counts": {
+    "noise": 4544,
+    "walk": 3672,
+    "dig": 3540,
+    "cut": 3822,
+    "vehicle": 2648
+  },
+  "output_file": "data\\augmented_real_dataset.npz"
+}
