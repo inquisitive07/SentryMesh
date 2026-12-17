@@ -2,13 +2,20 @@
 
 Existing databases are upgraded in place: tables are created only if missing, and sensor (source='iot') nodes already
 present in the events table are backfilled into the nodes table (as offline). CV cameras never enter `nodes`.
+
+Camera verification (fusion.py): a real sensor alert is stored with verified=0 and only link_events() sets verified=1,
+together with cv_event_id. Rows store the link both ways: sensor row -> cv_event_id (+ cv_reason, cv_confidence,
+cv_node_id, cv_received_at as evidence); CV row -> linked_event_ids (JSON list of sensor event ids).
 """
 import json
 import math
 import os
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import fusion
 
 DB_PATH = Path(os.getenv("SENTRYMESH_DB", str(Path(__file__).with_name("sentrymesh.db"))))
 
@@ -75,6 +82,26 @@ def init(conn: sqlite3.Connection) -> None:
     if "snapshot_path" not in event_cols:
         conn.execute("ALTER TABLE events ADD COLUMN snapshot_path TEXT")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_events_uid ON events(event_uid) WHERE event_uid IS NOT NULL")
+    # Upgrade: camera verification + confidence breakdown (all optional, NULL on older rows).
+    #   received_ts      backend receive time, unix seconds (sub-second; used by the +-10 s link rule)
+    #   consistency      bridge: share of the last 5 windows whose top class = the alert class
+    #   ml_group / group_conf  bridge 4-group display ("person", "tool", ..., "unclear") and its probability
+    #   cv_agreement     agreed | no_cv_event | no_camera | not_visual | simulated (sensor rows)
+    #   cv_event_id, cv_reason, cv_confidence, cv_node_id, cv_received_at   evidence of the linked CV event
+    #   linked_event_ids JSON list of sensor event ids this CV event verified (CV rows)
+    for col, typ in (("received_ts", "REAL"), ("consistency", "REAL"), ("ml_group", "TEXT"), ("group_conf", "REAL"),
+                     ("cv_agreement", "TEXT"), ("cv_event_id", "INTEGER"), ("cv_reason", "TEXT"),
+                     ("cv_confidence", "REAL"), ("cv_node_id", "TEXT"), ("cv_received_at", "TEXT"),
+                     ("linked_event_ids", "TEXT")):
+        if col not in event_cols:
+            conn.execute(f"ALTER TABLE events ADD COLUMN {col} {typ}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_received_ts ON events(received_ts)")
+    # Enforce the verification rule on older rows: a real sensor alert verified without a linked CV event (e.g. the
+    # random flag of fake_node.py) is reset to unverified. Simulated nodes (sim_*) keep their flag.
+    conn.execute(
+        """UPDATE events SET verified = 0
+           WHERE source = 'iot' AND verified = 1 AND cv_event_id IS NULL AND substr(node_id, 1, ?) != ?""",
+        (len(fusion.SIM_PREFIX), fusion.SIM_PREFIX))
     # Backfill nodes that already have events (idempotent), so upgraded databases show their old nodes.
     conn.execute(
         """INSERT OR IGNORE INTO nodes (node_id, status, last_seen, first_seen)
@@ -102,6 +129,10 @@ def _format_event(row):
         d["metadata"] = json.loads(raw_meta)
     snap = d.pop("snapshot_path", None)
     d["has_snapshot"] = bool(snap)
+    if "ml_group" in d:
+        d["group"] = d.pop("ml_group")
+    links = d.get("linked_event_ids")
+    d["linked_event_ids"] = json.loads(links) if links else ([] if d.get("source") == "cv" else None)
     return d
 
 
@@ -119,16 +150,75 @@ def insert_event(
     metadata=None,
     event_uid=None,
     snapshot_path=None,
+    received_ts=None,
+    consistency=None,
+    group=None,
+    group_conf=None,
+    cv_agreement=None,
 ) -> int:
     meta_json = json.dumps(metadata) if metadata is not None else None
+    if source == "iot" and not fusion.is_simulated(node_id):
+        verified = False      # only link_events() may verify a real sensor alert (needs a linked CV event)
     cur = conn.execute(
         """INSERT INTO events
-           (node_id, timestamp, class, confidence, verified, threat, source, reason, metadata, event_uid, snapshot_path)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-        (node_id, timestamp, cls, confidence, int(verified), threat, source, reason, meta_json, event_uid, snapshot_path),
+           (node_id, timestamp, class, confidence, verified, threat, source, reason, metadata, event_uid, snapshot_path,
+            received_ts, consistency, ml_group, group_conf, cv_agreement)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (node_id, timestamp, cls, confidence, int(verified), threat, source, reason, meta_json, event_uid, snapshot_path,
+         time.time() if received_ts is None else received_ts, consistency, group, group_conf, cv_agreement),
     )
     conn.commit()
     return cur.lastrowid
+
+
+# ---------------------------------------------------------------- camera verification links
+def _in_list(values):
+    return ",".join("?" * len(values))
+
+
+def cv_candidates(conn, cameras, t, window):
+    """CV events from these cameras received within +-window s of t, closest first."""
+    if not cameras:
+        return []
+    rows = conn.execute(
+        f"""SELECT * FROM events WHERE source = 'cv' AND node_id IN ({_in_list(cameras)})
+            AND received_ts BETWEEN ? AND ? ORDER BY ABS(received_ts - ?), id""",
+        (*cameras, t - window, t + window, t)).fetchall()
+    return [_format_event(r) for r in rows]
+
+
+def sensor_candidates(conn, nodes, t, window):
+    """Unlinked real sensor alerts on these nodes received within +-window s of t, oldest first."""
+    nodes = [n for n in nodes if not fusion.is_simulated(n)]
+    if not nodes:
+        return []
+    rows = conn.execute(
+        f"""SELECT * FROM events WHERE source = 'iot' AND node_id IN ({_in_list(nodes)}) AND cv_event_id IS NULL
+            AND received_ts BETWEEN ? AND ? ORDER BY received_ts, id""",
+        (*nodes, t - window, t + window)).fetchall()
+    return [_format_event(r) for r in rows]
+
+
+def link_events(conn, sensor_id: int, cv_row: dict) -> bool:
+    """Link a sensor alert to a CV event: verified=1 + evidence on the sensor row (in ONE statement, so verified is
+    never set without cv_event_id), and the sensor id appended to the CV row's linked_event_ids.
+    Returns False if the sensor alert was already linked."""
+    cur = conn.execute(
+        """UPDATE events SET verified = 1, cv_agreement = 'agreed', cv_event_id = ?, cv_reason = ?, cv_confidence = ?,
+                  cv_node_id = ?, cv_received_at = ?
+           WHERE id = ? AND source = 'iot' AND cv_event_id IS NULL""",
+        (cv_row["id"], cv_row.get("reason"), cv_row.get("confidence"), cv_row["node_id"], cv_row.get("received_at"),
+         sensor_id))
+    if cur.rowcount == 0:
+        conn.commit()
+        return False
+    raw = conn.execute("SELECT linked_event_ids FROM events WHERE id = ?", (cv_row["id"],)).fetchone()[0]
+    ids = json.loads(raw) if raw else []
+    if sensor_id not in ids:
+        ids.append(sensor_id)
+    conn.execute("UPDATE events SET linked_event_ids = ? WHERE id = ?", (json.dumps(ids), cv_row["id"]))
+    conn.commit()
+    return True
 
 
 def get_event(conn, event_id: int):

@@ -69,3 +69,20 @@ To go back to one laptop, delete `cv\.env`.
 - The key protects sending camera alerts. Viewing events and snapshots needs no key, so use a trusted network.
 - Traffic is plain HTTP, so the key is not encrypted on the network. This is a prototype setup.
 - To change the key, delete its line in `backend\.env`, restart the server and update `cv\.env`.
+
+## Camera verification of sensor alerts
+
+The backend uses camera alerts to visually verify sensor (node) alerts. Nothing changes in what the camera sends;
+the rules live in `backend\fusion.py` (details: `backend\README_STARTER.md`, "Camera verification").
+
+- `backend\camera_map.json` says which nodes each camera sees, e.g. `{"cam_01": {"covers": ["node_01"]}}`.
+  Keep the camera's `node_id` (`cam_01`) in step with this file, and restart the backend after editing it.
+- A sensor alert and a camera alert are linked when the camera covers the node, both reach the backend within
+  ±10 s of each other (either order), and the class fits the camera reason:
+  walk/run <- any camera alert; climbing/cutting <- only reasons containing "climb"
+  (`CLIMBING WALL`, `APPEARED IN LANDING STRIP (possible wall climb)`); digging and vehicles never.
+- Only a linked sensor alert shows "Visually verified" on the dashboard, with the camera, time and reason as
+  evidence. The camera alert lists the sensor alerts it verified (`linked_event_ids`).
+- Linking uses the backend receive time, so a camera alert replayed from the spool long after it happened will not
+  verify a sensor alert.
+- `verified` in the camera's own payload stays `false`; camera alerts show as "CV Camera detection".
