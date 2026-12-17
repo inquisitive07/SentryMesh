@@ -5,7 +5,7 @@ import ConnectionIndicator from './ConnectionIndicator'
 import { useEvents } from '../hooks/useEvents'
 
 export default function Navbar() {
-  const { isConnected, isWsConnected, isMock, isFallback, mode, setMode, isMuted, toggleMute, health } = useEvents()
+  const { isConnected, isWsConnected, isMock, isFallback, view, setView, isMuted, toggleMute, health } = useEvents()
   const [currentTime, setCurrentTime] = useState(new Date())
 
   // Digital clock update every 1s
@@ -41,12 +41,9 @@ export default function Navbar() {
               <div className="flex flex-col">
                 <span className="font-bold text-lg tracking-wider text-slate-100 flex items-center gap-1.5">
                   SentryMesh
-                  <span className="text-[10px] uppercase font-mono px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-400 border border-cyan-800/50">
-                    Console
-                  </span>
                 </span>
                 <span className="hidden md:inline-block text-xs text-slate-400 tracking-tight">
-                  Acoustic + Seismic Perimeter Intrusion Detection
+                  Perimeter intrusion detection
                 </span>
               </div>
             </NavLink>
@@ -74,32 +71,30 @@ export default function Navbar() {
 
           {/* Right: Controls & Indicators */}
           <div className="flex items-center gap-3 shrink-0">
-            {/* Live / Demo Mode Toggle */}
-            <div className="flex items-center bg-slate-900/90 rounded-lg p-0.5 border border-slate-800 text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => setMode('live')}
-                className={`px-2.5 py-1 rounded-md transition-all ${
-                  mode === 'live'
-                    ? 'bg-cyan-600 text-white shadow-sm font-semibold'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-                title="Connect to real FastAPI backend (http://localhost:8000)"
-              >
-                Live
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('demo')}
-                className={`px-2.5 py-1 rounded-md transition-all ${
-                  mode === 'demo'
-                    ? 'bg-amber-600 text-white shadow-sm font-semibold'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-                title="Run in standalone simulated demo mode"
-              >
-                Demo
-              </button>
+            {/* Live / Simulation view toggle: Live = real devices (node_01, cam_01), Simulation = sim_* nodes */}
+            <div
+              className="flex items-center bg-slate-900 rounded-lg p-0.5 border border-slate-700 text-sm font-medium"
+              role="group"
+              aria-label="Data view"
+              data-testid="view-toggle"
+            >
+              {[
+                ['live', 'Live', 'Real devices only: Node 01 and Camera 01'],
+                ['sim', 'Simulation', 'Simulated nodes only (sim_02, sim_03, ...)'],
+              ].map(([v, label, title]) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setView(v)}
+                  aria-pressed={view === v}
+                  title={title}
+                  className={`px-3 py-1 rounded-md transition-colors ${
+                    view === v ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
 
             {/* Backend Connection Indicator */}

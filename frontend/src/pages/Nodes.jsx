@@ -1,94 +1,100 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Server, Wifi, WifiOff, Clock, ShieldCheck, Activity, ArrowRight, Layers, Cpu, Globe } from 'lucide-react'
+import { Server, ArrowRight } from 'lucide-react'
 import { useEvents } from '../hooks/useEvents'
 import { NodeStatusBadge, ClassBadge, PiezoHealthBadge } from '../components/StatusBadge'
-import { formatNodeName, getClassLabel } from '../utils/labels'
+import { formatNodeName, TIPS } from '../utils/labels'
 import { formatRelativeTime } from '../utils/time'
 import ThreatSummary from '../components/ThreatSummary'
+import CameraStatus from '../components/CameraStatus'
+import InfoTip from '../components/InfoTip'
+
+// Most common alert class in the last 24h (background noise ignored)
+function topAlertClass(classCounts) {
+  let top = null
+  let max = 0
+  Object.entries(classCounts || {}).forEach(([cls, count]) => {
+    if (cls !== 'normal_noise' && count > max) {
+      max = count
+      top = cls
+    }
+  })
+  return top
+}
+
+function Row({ label, children, tip }) {
+  return (
+    <div className="flex items-center justify-between py-1.5 border-b border-slate-800/60 last:border-0">
+      <span className="text-slate-400 inline-flex items-center gap-1.5">
+        {label}
+        {tip && <InfoTip text={tip} align="left" />}
+      </span>
+      <span className="text-slate-200">{children}</span>
+    </div>
+  )
+}
 
 export default function Nodes() {
-  const { nodesStatus, loading } = useEvents()
+  const { nodesStatus, cvNodes, loading, view } = useEvents()
   const navigate = useNavigate()
-
-  function handleCardClick(nodeId) {
-    navigate(`/alerts?node=${nodeId}`)
-  }
-
-  // Find most frequent class for a node
-  function getMostFrequentClass(classCounts) {
-    let topClass = null
-    let maxCount = 0
-
-    Object.entries(classCounts || {}).forEach(([cls, count]) => {
-      // Prioritize intrusion classes over normal noise if available
-      if (count > maxCount) {
-        maxCount = count
-        topClass = cls
-      }
-    })
-
-    return topClass
-  }
+  const isSim = view === 'sim'
+  const nodes = nodesStatus.allNodes
 
   return (
     <div className="space-y-6 pb-12">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-100 flex items-center gap-2.5">
-            <Server className="w-6 h-6 text-cyan-400" />
-            Sensor Nodes & Fence Line Telemetry
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            Physical ESP32 edge units deployed along the perimeter fence with piezo seismic and acoustic sensors.
+          <h1 className="text-2xl font-bold tracking-tight text-slate-100">{isSim ? 'Simulated nodes' : 'Nodes'}</h1>
+          <p className="text-sm text-slate-400 mt-1">
+            {isSim
+              ? 'Simulated sensor nodes from the simulation engine.'
+              : 'ESP32 fence nodes (vibration + sound sensors) and the CV Camera.'}{' '}
+            <span className="text-slate-300 font-medium">
+              {nodesStatus.onlineCount} of {nodesStatus.totalCount} nodes online.
+            </span>
           </p>
         </div>
-
-        {/* Global node stats pill */}
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-mono">
-          <span className="text-slate-400">Nodes Online:</span>
-          <span className="font-bold text-emerald-400">
-            {nodesStatus.onlineCount} / {nodesStatus.totalCount}
-          </span>
-        </div>
+        {!isSim && <CameraStatus cameras={cvNodes} />}
       </div>
 
-      {/* Nodes Grid */}
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-          {[...Array(4)].map((_, i) => (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {[...Array(3)].map((_, i) => (
             <div key={i} className="h-56 bg-slate-900/60 rounded-xl animate-pulse border border-slate-800" />
           ))}
         </div>
+      ) : nodes.length === 0 ? (
+        <div className="card text-center py-12">
+          <Server className="w-8 h-8 text-slate-500 mx-auto mb-3" />
+          <p className="text-sm font-semibold text-slate-200">
+            {isSim ? 'No simulated nodes yet' : 'No sensor node has reported yet'}
+          </p>
+          <p className="text-xs text-slate-400 mt-1">
+            {isSim
+              ? 'Start the simulator; its nodes appear here as soon as they send a heartbeat.'
+              : 'Power on Node 01 (or start the mic bridge); it appears here with its first heartbeat.'}
+          </p>
+        </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-          {nodesStatus.allNodes.map((node) => {
-            const mostFreqClass = getMostFrequentClass(node.classCounts)
-            // Use alert_count from /nodes when available; fallback to calculated 24h count
-            const totalAlerts = node.alertCount !== undefined && node.alertCount !== null
-              ? node.alertCount
-              : node.alertsCount24h
-
-            const verifiedPct =
-              node.alertsCount24h > 0
-                ? Math.round((node.verifiedCount24h / node.alertsCount24h) * 100)
-                : 0
-
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {nodes.map((node) => {
+            const topClass = topAlertClass(node.classCounts)
+            const hasBackendCount = node.alertCount !== null && node.alertCount !== undefined
             return (
               <div
                 key={node.id}
-                onClick={() => handleCardClick(node.id)}
-                className="group relative cursor-pointer rounded-xl bg-slate-900/80 border border-slate-800 p-5 shadow-lg hover:border-cyan-500/50 hover:bg-slate-850/90 transition-all duration-200 flex flex-col justify-between"
+                onClick={() => navigate(`/alerts?node=${node.id}`)}
+                className={`card group cursor-pointer hover:border-slate-600 transition-colors flex flex-col justify-between ${
+                  node.online ? '' : 'opacity-80'
+                }`}
               >
-                {/* Card Top: Node Name & Status */}
                 <div>
                   <div className="flex items-start justify-between mb-3">
                     <div>
-                      <h3 className="text-base font-bold text-slate-100 group-hover:text-cyan-300 transition-colors">
-                        {formatNodeName(node.id)}
-                      </h3>
-                      <span className="font-mono text-[11px] text-slate-500">{node.id}</span>
+                      <h3 className="text-base font-bold text-slate-100">{formatNodeName(node.id)}</h3>
+                      {formatNodeName(node.id) !== node.id && (
+                        <span className="font-mono text-xs text-slate-500">{node.id}</span>
+                      )}
                     </div>
                     <div className="flex flex-col items-end gap-1.5">
                       <NodeStatusBadge online={node.online} size="sm" />
@@ -96,100 +102,50 @@ export default function Nodes() {
                     </div>
                   </div>
 
-                  {/* Last alert, threat first */}
-                  {node.lastEvent && (
-                    <div className={`p-2.5 rounded-lg border ${
-                      node.lastEvent.isThreat ? 'bg-rose-950/30 border-rose-500/40' : 'bg-slate-900/60 border-slate-800'
-                    }`}>
+                  {node.lastEvent ? (
+                    <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/50">
                       <ThreatSummary event={node.lastEvent} size="sm" />
-                      <span className="block text-[10px] text-slate-500 mt-0.5">
-                        last alert {formatRelativeTime(node.lastEvent.timestamp)}
+                      <span className="block text-xs text-slate-500 mt-1">
+                        Last alert {formatRelativeTime(node.lastEvent.timestamp)}
                       </span>
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-lg border border-dashed border-slate-800 text-xs text-slate-400">
+                      No alerts from this node yet.
                     </div>
                   )}
 
-                  {/* Node Metrics List */}
-                  <div className="space-y-2.5 my-4 text-xs">
-                    {/* Last seen */}
-                    <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
-                      <span className="text-slate-400 flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-slate-500" />
-                        Last Seen
+                  <div className="mt-3 text-xs">
+                    <Row label="Last heard from">
+                      {node.lastSeenTime ? formatRelativeTime(node.lastSeenTime) : 'never'}
+                    </Row>
+                    <Row label={hasBackendCount ? 'Alerts (all time)' : 'Alerts (24h)'}>
+                      <span className="font-mono">{hasBackendCount ? node.alertCount : node.alertsCount24h}</span>
+                    </Row>
+                    <Row label={isSim ? 'Verified, simulated (24h)' : 'Visually verified (24h)'} tip={isSim ? TIPS.simVerified : TIPS.visuallyVerified}>
+                      <span className="font-mono">
+                        {node.verifiedCount24h} of {node.alertsCount24h}
                       </span>
-                      <span className="font-mono text-slate-200">
-                        {node.lastSeenTime ? formatRelativeTime(node.lastSeenTime) : 'Never'}
-                      </span>
-                    </div>
-
-                    {/* Alerts (Total / from backend /nodes) */}
-                    <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
-                      <span className="text-slate-400 flex items-center gap-1.5">
-                        <Activity className="w-3.5 h-3.5 text-slate-500" />
-                        Total Alerts
-                      </span>
-                      <span className="font-mono font-bold text-rose-400">
-                        {totalAlerts}
-                      </span>
-                    </div>
-
-                    {/* Firmware Version (when present) */}
+                    </Row>
+                    <Row label="Most common (24h)">
+                      {topClass ? <ClassBadge cls={topClass} size="sm" /> : <span className="text-slate-500">—</span>}
+                    </Row>
                     {node.firmwareVersion && (
-                      <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
-                        <span className="text-slate-400 flex items-center gap-1.5">
-                          <Cpu className="w-3.5 h-3.5 text-slate-500" />
-                          Firmware
-                        </span>
-                        <span className="font-mono text-slate-300">
-                          v{node.firmwareVersion}
-                        </span>
-                      </div>
+                      <Row label="Firmware">
+                        <span className="font-mono">{node.firmwareVersion}</span>
+                      </Row>
                     )}
-
-                    {/* IP address (when present) */}
                     {node.ip && (
-                      <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
-                        <span className="text-slate-400 flex items-center gap-1.5">
-                          <Globe className="w-3.5 h-3.5 text-slate-500" />
-                          IP Address
-                        </span>
-                        <span className="font-mono text-slate-300">
-                          {node.ip}
-                        </span>
-                      </div>
+                      <Row label="IP address">
+                        <span className="font-mono">{node.ip}</span>
+                      </Row>
                     )}
-
-                    {/* Most frequent class */}
-                    <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
-                      <span className="text-slate-400 flex items-center gap-1.5">
-                        <Layers className="w-3.5 h-3.5 text-slate-500" />
-                        Frequent Event
-                      </span>
-                      <div>
-                        {mostFreqClass ? (
-                          <ClassBadge cls={mostFreqClass} size="sm" />
-                        ) : (
-                          <span className="text-slate-500 italic text-[11px]">None</span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Verified % */}
-                    <div className="flex items-center justify-between py-1">
-                      <span className="text-slate-400 flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-slate-500" />
-                        Visually verified
-                      </span>
-                      <span className="font-mono font-bold text-emerald-400">
-                        {verifiedPct}%
-                      </span>
-                    </div>
                   </div>
                 </div>
 
-                {/* Footer action */}
-                <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs text-cyan-400 font-medium group-hover:text-cyan-300">
-                  <span>View filtered alerts</span>
-                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+                <div className="pt-3 mt-3 border-t border-slate-800 flex items-center justify-between text-sm text-cyan-400 group-hover:text-cyan-300">
+                  <span>Show this node's alerts</span>
+                  <ArrowRight className="w-4 h-4" />
                 </div>
               </div>
             )

@@ -1,11 +1,12 @@
 import React, { useState } from 'react'
-import { Shield, ShieldAlert, ShieldCheck, X, Activity, Radio } from 'lucide-react'
-import { formatNodeName, getClassLabel } from '../utils/labels'
-import { formatTime, formatRelativeTime } from '../utils/time'
+import { X, Radio } from 'lucide-react'
+import { formatNodeName } from '../utils/labels'
+import { formatRelativeTime } from '../utils/time'
 import ThreatSummary from './ThreatSummary'
 
 export default function FenceLine({
   nodes = [],
+  view = 'live',
   selectedNode = null,
   onSelectNode = () => {},
   onClearFilter = () => {},
@@ -13,19 +14,14 @@ export default function FenceLine({
   const [hoveredNode, setHoveredNode] = useState(null)
   const now = Date.now()
 
-  // Ensure node_01 to node_04 minimum
-  const displayNodes = [...nodes]
-  if (displayNodes.length === 0) {
-    ['node_01', 'node_02', 'node_03', 'node_04'].forEach((id) => {
-      displayNodes.push({ id, online: false, lastEvent: null })
-    })
-  }
+  const displayNodes = nodes
 
   // Determine state for each node:
-  // Red pulsing = visually verified alert (linked CV Camera event) in the last 60 s
-  // Amber = alert not visually verified in the last 60 s
-  // Green = quiet (online, but no alert in last 60s or only normal_noise)
-  // Grey = offline (no event in last 60s)
+  // Same colour meaning as the rest of the dashboard:
+  // Red pulsing = active threat: verified alert (linked CV Camera event / simulated camera) in the last 60 s
+  // Amber = alert in the last 60 s, not verified
+  // Green = online and quiet
+  // Grey = offline (node status from the backend)
   function getNodeStatus(node) {
     if (!node.online) {
       return {
@@ -45,7 +41,7 @@ export default function FenceLine({
       if (lastEv.verified) {
         return {
           state: 'verified_alert',
-          label: 'Visually verified alert',
+          label: 'Verified alert',
           color: '#ef4444', // Red
           bgClass: 'fill-rose-950 stroke-rose-500',
           dotClass: 'bg-rose-500',
@@ -54,7 +50,7 @@ export default function FenceLine({
       }
       return {
         state: 'unverified_alert',
-        label: 'Alert (not visually verified)',
+        label: 'Alert, not verified',
         color: '#f59e0b', // Amber
         bgClass: 'fill-amber-950 stroke-amber-500',
         dotClass: 'bg-amber-500',
@@ -64,7 +60,7 @@ export default function FenceLine({
 
     return {
       state: 'quiet',
-      label: 'Quiet (Secured)',
+      label: 'Quiet',
       color: '#10b981', // Emerald
       bgClass: 'fill-emerald-950 stroke-emerald-500',
       dotClass: 'bg-emerald-400',
@@ -80,59 +76,50 @@ export default function FenceLine({
   const postSpacing = svgWidth / (displayNodes.length + 1)
 
   return (
-    <div className="rounded-xl bg-slate-900/80 border border-slate-800/80 p-5 shadow-lg backdrop-blur-sm">
+    <div className="card">
       {/* Header & Legend */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+      <div className="flex flex-wrap items-start justify-between gap-4 mb-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2">
+          <h2 className="card-title flex items-center gap-2">
             <Radio className="w-4 h-4 text-cyan-400" />
-            Physical Fence-Line Perimeter Schematic
+            Fence line
           </h2>
-          <p className="text-xs text-slate-400">
-            Acoustic + seismic sensor nodes spaced along fence barrier. Click any node to filter alerts.
+          <p className="card-subtitle">
+            {view === 'sim' ? 'Simulated nodes' : 'Sensor nodes'} along the fence. Hover a node for its last alert;
+            click it to show only its alerts.
           </p>
         </div>
 
-        {/* Clear filter chip if node selected */}
-        {selectedNode && (
-          <div className="flex items-center gap-2 px-3 py-1 bg-cyan-950/60 border border-cyan-500/40 rounded-full text-xs text-cyan-300">
-            <span>Filtered: <strong>{formatNodeName(selectedNode)}</strong></span>
-            <button
-              type="button"
-              onClick={onClearFilter}
-              className="p-0.5 hover:bg-cyan-800/50 rounded-full transition-colors text-cyan-300"
-              title="Clear node filter"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* Legend */}
-        <div className="flex flex-wrap items-center gap-4 text-xs">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>
-            <span className="text-slate-300">Quiet</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span>
-            <span className="text-slate-300">Alert, not visually verified (&lt;60s)</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
-            </span>
-            <span className="text-slate-300">Visually verified alert (&lt;60s)</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-slate-600 inline-block"></span>
-            <span className="text-slate-400">Offline</span>
-          </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
+          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />Quiet</span>
+          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-amber-500" />Alert, not verified</span>
+          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-rose-500" />Verified alert</span>
+          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-slate-500" />Offline</span>
+          <span className="text-slate-500">(last 60 s)</span>
         </div>
       </div>
 
-      {/* SVG Fence Graphic */}
+      {selectedNode && (
+        <div className="mb-2 inline-flex items-center gap-2 px-3 py-1 bg-slate-800 border border-slate-600 rounded-full text-xs text-slate-200">
+          <span>Showing only <strong>{formatNodeName(selectedNode)}</strong></span>
+          <button
+            type="button"
+            onClick={onClearFilter}
+            className="p-0.5 hover:bg-slate-700 rounded-full transition-colors"
+            title="Show all nodes"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {displayNodes.length === 0 ? (
+        <div className="py-10 text-center text-sm text-slate-400" data-testid="fence-empty">
+          {view === 'sim'
+            ? 'No simulated nodes yet. Start the simulator and its nodes will appear here.'
+            : 'No sensor node has reported yet. Power on Node 01 (or start the mic bridge) and it will appear here.'}
+        </div>
+      ) : (
       <div className="relative overflow-x-auto py-2">
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -195,6 +182,7 @@ export default function FenceLine({
               <g
                 key={node.id}
                 className="cursor-pointer transition-transform duration-150 hover:scale-110"
+                style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
                 onClick={() => (isSelected ? onClearFilter() : onSelectNode(node.id))}
                 onMouseEnter={() => setHoveredNode(node)}
                 onMouseLeave={() => setHoveredNode(null)}
@@ -214,7 +202,14 @@ export default function FenceLine({
 
                 {/* Pulsing ring for verified alert */}
                 {status.pulse && (
-                  <circle cx={x} cy={y} r="26" fill="url(#redGlow)" className="animate-ping opacity-60" />
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r="26"
+                    fill="url(#redGlow)"
+                    className="animate-ping opacity-60"
+                    style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
+                  />
                 )}
 
                 {/* Node Outer Circle */}
@@ -252,7 +247,7 @@ export default function FenceLine({
                     x={x}
                     y="157"
                     textAnchor="middle"
-                    className="text-[10px] fill-slate-500 font-sans"
+                    className="text-[11px] fill-slate-400 font-sans"
                   >
                     {status.label}
                   </text>
@@ -280,7 +275,7 @@ export default function FenceLine({
             <div className="flex items-center justify-between font-bold border-b border-slate-800 pb-1.5 mb-2">
               <span className="text-slate-100">{formatNodeName(hoveredNode.id)}</span>
               <span
-                className={`px-1.5 py-0.5 rounded text-[10px] uppercase font-semibold ${
+                className={`px-1.5 py-0.5 rounded text-[11px] uppercase font-semibold ${
                   hoveredNode.online
                     ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/30'
                     : 'bg-slate-800 text-slate-400 border border-slate-700'
@@ -294,23 +289,23 @@ export default function FenceLine({
               <div className="space-y-1.5">
                 <ThreatSummary event={hoveredNode.lastEvent} size="sm" />
                 <div className="flex justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-800">
-                  <span>Last Seen:</span>
+                  <span>Last alert:</span>
                   <span className="font-mono">
                     {formatRelativeTime(hoveredNode.lastEvent.timestamp)}
                   </span>
                 </div>
               </div>
             ) : (
-              <p className="text-slate-500 italic">No events recorded yet for this sensor</p>
+              <p className="text-slate-400">No alerts from this node yet</p>
             )}
 
-            <div className="mt-2 pt-1 border-t border-slate-800 text-[10px] text-cyan-400 text-center font-medium">
-              Click node to filter table
+            <div className="mt-2 pt-1 border-t border-slate-800 text-[11px] text-slate-400 text-center">
+              Click to show only this node
             </div>
           </div>
         )}
       </div>
+      )}
     </div>
   )
 }
-

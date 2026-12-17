@@ -38,25 +38,24 @@ export default function ClassChart({ events = [], includeNoise = false }) {
 
   if (totalAlerts === 0) {
     return (
-      <div className="rounded-xl bg-slate-900/80 border border-slate-800/80 p-5 shadow-lg flex flex-col justify-between h-[310px]">
+      <div className="card flex flex-col justify-between h-[310px]">
         <div>
-          <h3 className="text-sm font-semibold text-slate-200">Alert Class Distribution</h3>
-          <p className="text-xs text-slate-400">Classified intrusion ground activity</p>
+          <h3 className="card-title">Alerts by predicted type</h3>
+          <p className="card-subtitle">What the model thinks caused each alert</p>
         </div>
-        <div className="flex-1 flex flex-col items-center justify-center text-slate-500 text-xs">
-          <p>No intrusion events detected yet</p>
-          <span className="text-[11px] text-slate-600 mt-1">Perimeter is quiet</span>
+        <div className="flex-1 flex flex-col items-center justify-center text-sm text-slate-400">
+          <p>No alerts yet – the perimeter is quiet</p>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="rounded-xl bg-slate-900/80 border border-slate-800/80 p-5 shadow-lg flex flex-col justify-between h-[310px]">
+    <div className="card flex flex-col justify-between h-[310px]">
       <div className="flex items-center justify-between mb-2">
         <div>
-          <h3 className="text-sm font-semibold text-slate-200">Alert Class Distribution</h3>
-          <p className="text-xs text-slate-400">Classified intrusion ground activity</p>
+          <h3 className="card-title">Alerts by predicted type</h3>
+          <p className="card-subtitle">What the model thinks caused each alert</p>
         </div>
         <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
           {totalAlerts} alerts
@@ -108,7 +107,7 @@ export default function ClassChart({ events = [], includeNoise = false }) {
                 return null
               }}
             />
-            <Bar dataKey="count" radius={[0, 4, 4, 0]} barSize={16}>
+            <Bar isAnimationActive={false} dataKey="count" radius={[0, 4, 4, 0]} barSize={16}>
               {data.map((entry) => (
                 <Cell key={`cell-${entry.key}`} fill={entry.color} />
               ))}

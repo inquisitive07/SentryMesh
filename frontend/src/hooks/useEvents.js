@@ -1,7 +1,17 @@
 // Central event and application state hook + context provider
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { fetchEvents, fetchHealth, getNodes, connectAlertsSocket, normalizeEvent } from '../services/api'
-import { generateInitialMockEvents, createRawMockEvent, getMockHealth, incrementMockHealth } from '../services/mockData'
+import {
+  generateInitialMockEvents,
+  createRawSensorEvent,
+  isCameraVerifiable,
+  linkSensorToCv,
+  getMockHealth,
+  getMockNodes,
+  getMockCameras,
+  incrementMockHealth,
+} from '../services/mockData'
+import { isInView } from '../utils/labels'
 import { parseDate } from '../utils/time'
 import { playAlarmBeep } from '../utils/sound'
 import { usePolling } from './usePolling'
@@ -21,6 +31,29 @@ export function EventProvider({ children }) {
       return 'live'
     }
   })
+
+  // View: 'live' (real devices: node_01, cam_01, ...) or 'sim' (simulated sim_* nodes). Default Live.
+  const [view, setViewState] = useState(() => {
+    try {
+      // ?view=sim / ?view=live in the URL wins (handy as a bookmark for the demo)
+      const fromUrl = new URLSearchParams(window.location.search).get('view')
+      if (fromUrl === 'sim' || fromUrl === 'live') return fromUrl
+      return localStorage.getItem('sentrymesh_view') === 'sim' ? 'sim' : 'live'
+    } catch {
+      return 'live'
+    }
+  })
+  const viewRef = useRef(view)
+  viewRef.current = view
+  const setView = useCallback((v) => {
+    const next = v === 'sim' ? 'sim' : 'live'
+    setViewState(next)
+    try {
+      localStorage.setItem('sentrymesh_view', next)
+    } catch (err) {
+      console.warn('Failed to save view to localStorage', err)
+    }
+  }, [])
 
   // Mute state
   const [isMuted, setIsMuted] = useState(() => {
@@ -155,7 +188,10 @@ export function EventProvider({ children }) {
         }, 8000)
 
         // Filter out normal_noise (only true intrusion alerts trigger sound/toast)
-        const intrusionAlerts = freshlyArrived.filter((e) => e.class !== 'normal_noise')
+        // and only alerts of the current Live / Simulation view raise a toast or a beep.
+        const intrusionAlerts = freshlyArrived.filter(
+          (e) => e.class !== 'normal_noise' && isInView(e.nodeId, viewRef.current)
+        )
 
         if (intrusionAlerts.length > 0) {
           // CV alerts replayed from the camera's spool long after they happened: toast only, never a beep.
@@ -226,6 +262,7 @@ export function EventProvider({ children }) {
   const notifyVerified = useCallback(
     (prevEv, nextEv) => {
       if (!nextEv || nextEv.isCv || !nextEv.visuallyVerified || prevEv?.visuallyVerified) return
+      if (!isInView(nextEv.nodeId, viewRef.current)) return
       addToast({
         title: `Visually verified: ${nextEv.nodeLabel} alert #${nextEv.id}`,
         message: `${nextEv.cvNodeLabel}: ${nextEv.cvReason} – Predicted: ${nextEv.predictedText}`,
@@ -246,6 +283,7 @@ export function EventProvider({ children }) {
     }
     setEvents([...mockEventsRef.current])
     setHealth(getMockHealth())
+    setCvNodes(getMockCameras())
     handleNewAlerts(mockEventsRef.current)
     setLoading(false)
   }, [handleNewAlerts])
@@ -308,6 +346,13 @@ export function EventProvider({ children }) {
       initMockData()
     }
   }, [mode, handleNewAlerts, initMockData, updateNodesState, updateCvNodes])
+
+  // Try the backend again after an automatic fallback to demo data (System health -> Backend)
+  const retryBackend = useCallback(() => {
+    if (mode !== 'live') return
+    isInitialLoadRef.current = true
+    loadInitialData()
+  }, [mode, loadInitialData])
 
   // Polling fallback for events: ONLY runs when mode === 'live' and WebSocket is NOT connected and not in fallback
   const pollEventsFallback = useCallback(async () => {
@@ -449,6 +494,7 @@ export function EventProvider({ children }) {
 
     let timeoutId = null
     let isCancelled = false
+    const pendingTimers = []
 
     function scheduleNextMockEvent() {
       // Random delay between 8,000ms and 14,000ms
@@ -457,7 +503,7 @@ export function EventProvider({ children }) {
         if (isCancelled) return
 
         mockMaxIdRef.current += 1
-        const raw = createRawMockEvent(mockMaxIdRef.current, new Date())
+        const raw = createRawSensorEvent(mockMaxIdRef.current, new Date())
         const normalized = normalizeEvent(raw)
 
         incrementMockHealth(true)
@@ -465,6 +511,27 @@ export function EventProvider({ children }) {
         setEvents([...mockEventsRef.current])
         setHealth(getMockHealth())
         handleNewAlerts([normalized])
+
+        // Like the real backend: a CV Camera event arriving a few seconds later links to the sensor alert,
+        // which then "becomes verified" (alert_update + toast).
+        if (isCameraVerifiable(raw) && Math.random() < 0.6) {
+          const later = setTimeout(() => {
+            if (isCancelled) return
+            mockMaxIdRef.current += 1
+            const sensorRaw = { ...raw }
+            const cv = normalizeEvent(linkSensorToCv(sensorRaw, mockMaxIdRef.current, new Date()))
+            const updated = normalizeEvent(sensorRaw)
+            const old = mockEventsRef.current.find((e) => e.id === updated.id)
+            mockEventsRef.current = [
+              cv,
+              ...mockEventsRef.current.map((e) => (e.id === updated.id ? updated : e)).slice(0, 499),
+            ]
+            setEvents([...mockEventsRef.current])
+            handleNewAlerts([cv])
+            notifyVerified(old, updated)
+          }, 3000)
+          pendingTimers.push(later)
+        }
 
         scheduleNextMockEvent()
       }, delay)
@@ -475,8 +542,9 @@ export function EventProvider({ children }) {
     return () => {
       isCancelled = true
       if (timeoutId) clearTimeout(timeoutId)
+      pendingTimers.forEach(clearTimeout)
     }
-  }, [isMock, handleNewAlerts])
+  }, [isMock, handleNewAlerts, notifyVerified])
 
   // Calculate unique nodes and online status
   // When live: use rawNodes (GET /nodes + node_status) as the source of truth for online/offline
@@ -486,56 +554,36 @@ export function EventProvider({ children }) {
     const now = Date.now()
     const twentyFourHoursAgo = now - 24 * 60 * 60 * 1000
 
-    if (!isMock && rawNodes.length > 0) {
-      // Populate nodes from authoritative backend node list
-      rawNodes.forEach((node) => {
-        const isOnline = node.status === 'online'
-        nodeMap.set(node.node_id, {
-          id: node.node_id,
-          online: isOnline,
-          status: node.status,
-          lastSeenTime: node.last_seen ? parseDate(node.last_seen) : null,
-          firstSeenTime: node.first_seen ? parseDate(node.first_seen) : null,
-          firmwareVersion: node.firmware_version || null,
-          ip: node.ip || null,
-          piezoHealth: node.piezo_health || null,
-          alertCount: node.alert_count !== undefined ? node.alert_count : 0,
-          lastAlertAt: node.last_alert_at ? parseDate(node.last_alert_at) : null,
-          lastEvent: null,
-          eventsCount24h: 0,
-          alertsCount24h: 0,
-          verifiedCount24h: 0,
-          classCounts: {},
-        })
+    // Node list in the backend's /nodes format (demo data uses the same format). Nodes are only shown if they
+    // exist: no placeholder nodes.
+    const nodeSource = isMock ? getMockNodes(now) : rawNodes
+    nodeSource.forEach((node) => {
+      if (!isInView(node.node_id, view)) return
+      nodeMap.set(node.node_id, {
+        id: node.node_id,
+        online: node.status === 'online',
+        status: node.status,
+        lastSeenTime: node.last_seen ? parseDate(node.last_seen) : null,
+        firstSeenTime: node.first_seen ? parseDate(node.first_seen) : null,
+        firmwareVersion: node.firmware_version || null,
+        ip: node.ip || null,
+        piezoHealth: node.piezo_health || null,
+        alertCount: node.alert_count !== undefined && node.alert_count !== null ? node.alert_count : null,
+        lastAlertAt: node.last_alert_at ? parseDate(node.last_alert_at) : null,
+        lastEvent: null,
+        eventsCount24h: 0,
+        alertsCount24h: 0,
+        verifiedCount24h: 0,
+        classCounts: {},
       })
-    } else {
-      // Ensure default nodes exist so demo displays cleanly
-      const defaultNodes = ['node_01', 'node_02', 'node_03', 'node_04']
-      defaultNodes.forEach((nodeId) => {
-        nodeMap.set(nodeId, {
-          id: nodeId,
-          online: false,
-          status: 'offline',
-          lastEvent: null,
-          lastSeenTime: null,
-          firstSeenTime: null,
-          firmwareVersion: '1.2.0',
-          ip: '192.168.1.10' + nodeId.slice(-1),
-          alertCount: 0,
-          lastAlertAt: null,
-          eventsCount24h: 0,
-          alertsCount24h: 0,
-          verifiedCount24h: 0,
-          classCounts: {},
-        })
-      })
-    }
+    })
 
     // Correlate with alerts for recent alert state and 24h metrics
     events.forEach((ev) => {
       // CV camera events are not sensor-node events: a camera must never appear as an (offline) node,
       // and must not count towards node alert stats. Camera link status lives in `cvNodes`.
       if (ev.isCv) return
+      if (!isInView(ev.nodeId, view)) return
 
       if (!nodeMap.has(ev.nodeId)) {
         nodeMap.set(ev.nodeId, {
@@ -547,7 +595,7 @@ export function EventProvider({ children }) {
           firstSeenTime: null,
           firmwareVersion: null,
           ip: null,
-          alertCount: 0,
+          alertCount: null,
           lastAlertAt: null,
           eventsCount24h: 0,
           alertsCount24h: 0,
@@ -563,15 +611,6 @@ export function EventProvider({ children }) {
       // Keep latest event (used for fence-line hover and 60s coloring)
       if (!nodeData.lastEvent || evTime > (parseDate(nodeData.lastEvent.timestamp)?.getTime() || 0)) {
         nodeData.lastEvent = ev
-        if (!nodeData.lastSeenTime && isMock) {
-          nodeData.lastSeenTime = evDate
-        }
-      }
-
-      // In mock/demo mode only: infer online from 60s activity
-      if (isMock && now - evTime <= 60 * 1000) {
-        nodeData.online = true
-        nodeData.status = 'online'
       }
 
       // 24h stats
@@ -596,10 +635,18 @@ export function EventProvider({ children }) {
       totalCount: nodesList.length,
       onlineCount: onlineNodes.length,
     }
-  }, [events, rawNodes, isMock])
+  }, [events, rawNodes, isMock, view])
+
+  // Events and cameras of the current view (pages only ever see these)
+  const viewEvents = useMemo(() => events.filter((e) => isInView(e.nodeId, view)), [events, view])
+  const viewCvNodes = useMemo(() => (view === 'sim' ? [] : cvNodes), [cvNodes, view])
 
   const contextValue = {
-    events,
+    events: viewEvents,
+    allEvents: events,
+    view,
+    setView,
+    retryBackend,
     health,
     isConnected,
     isWsConnected,
@@ -611,7 +658,7 @@ export function EventProvider({ children }) {
     toggleMute,
     loading,
     nodesStatus,
-    cvNodes,
+    cvNodes: viewCvNodes,
     newAlertIds,
     toasts,
     dismissToast,

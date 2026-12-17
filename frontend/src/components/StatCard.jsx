@@ -1,76 +1,40 @@
 import React from 'react'
+import InfoTip from './InfoTip'
 
-export default function StatCard({
-  title,
-  value,
-  subtitle,
-  icon: Icon,
-  variant = 'default',
-  badge = null,
-  loading = false,
-}) {
-  const variantStyles = {
-    default: {
-      border: 'border-slate-800/80 hover:border-slate-700',
-      iconBg: 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20',
-      valueColor: 'text-slate-100',
-    },
-    alert: {
-      border: 'border-rose-500/40 bg-rose-950/10 hover:border-rose-500/60',
-      iconBg: 'bg-rose-500/15 text-rose-400 border border-rose-500/30',
-      valueColor: 'text-rose-400',
-    },
-    warning: {
-      border: 'border-amber-500/40 bg-amber-950/10 hover:border-amber-500/60',
-      iconBg: 'bg-amber-500/15 text-amber-400 border border-amber-500/30',
-      valueColor: 'text-amber-400',
-    },
-    success: {
-      border: 'border-emerald-500/30 bg-emerald-950/10 hover:border-emerald-500/50',
-      iconBg: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30',
-      valueColor: 'text-emerald-300',
-    },
-    info: {
-      border: 'border-sky-500/30 bg-sky-950/10 hover:border-sky-500/50',
-      iconBg: 'bg-sky-500/15 text-sky-400 border border-sky-500/30',
-      valueColor: 'text-sky-300',
-    },
-  }
+// Status colours (same meaning everywhere): success = green ok/verified, warning = amber detected/not verified,
+// alert = red active threat, offline = grey. default = neutral.
+const VARIANTS = {
+  default: { border: 'border-slate-800', icon: 'bg-slate-800 text-slate-300', value: 'text-slate-100' },
+  success: { border: 'border-emerald-500/30', icon: 'bg-emerald-500/15 text-emerald-400', value: 'text-emerald-300' },
+  warning: { border: 'border-amber-500/40', icon: 'bg-amber-500/15 text-amber-400', value: 'text-amber-300' },
+  alert: { border: 'border-rose-500/50', icon: 'bg-rose-500/15 text-rose-400', value: 'text-rose-300' },
+  offline: { border: 'border-slate-700', icon: 'bg-slate-800 text-slate-500', value: 'text-slate-400' },
+}
 
-  const currentVariant = variantStyles[variant] || variantStyles.default
+export default function StatCard({ title, value, subtitle, icon: Icon, variant = 'default', tip = null, loading = false }) {
+  const v = VARIANTS[variant] || VARIANTS.default
 
   return (
-    <div
-      className={`relative overflow-hidden rounded-xl bg-slate-900/80 p-5 shadow-lg backdrop-blur-sm border transition-all duration-200 ${currentVariant.border}`}
-    >
-      <div className="flex items-start justify-between">
-        <div className="space-y-1">
-          <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-            {title}
+    <div className={`card !p-4 border ${v.border}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-slate-400 flex items-center gap-1.5">
+            <span>{title}</span>
+            {tip && <InfoTip text={tip} align="left" />}
           </p>
           {loading ? (
-            <div className="h-8 w-24 bg-slate-800 animate-pulse rounded my-1" />
+            <div className="h-8 w-20 bg-slate-800 animate-pulse rounded mt-1.5" />
           ) : (
-            <div className={`text-2xl font-bold tracking-tight font-mono ${currentVariant.valueColor}`}>
-              {value}
-            </div>
+            <div className={`text-3xl font-bold tracking-tight mt-1 ${v.value}`}>{value}</div>
           )}
         </div>
-
         {Icon && (
-          <div className={`p-2.5 rounded-xl ${currentVariant.iconBg}`}>
+          <div className={`p-2 rounded-lg shrink-0 ${v.icon}`}>
             <Icon className="w-5 h-5" />
           </div>
         )}
       </div>
-
-      {(subtitle || badge) && (
-        <div className="mt-3 flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800/60">
-          <span>{subtitle}</span>
-          {badge && <span>{badge}</span>}
-        </div>
-      )}
+      {subtitle && <p className="mt-2 text-xs text-slate-400 leading-snug">{subtitle}</p>}
     </div>
   )
 }
-

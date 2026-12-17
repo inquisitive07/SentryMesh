@@ -1,6 +1,7 @@
 import React from 'react'
 import { Filter, RotateCcw, Download, Check, SlidersHorizontal } from 'lucide-react'
-import { ALL_CLASSES, getClassLabel, formatNodeName } from '../utils/labels'
+import { ALL_CLASSES, getClassLabel, formatNodeName, TIPS } from '../utils/labels'
+import InfoTip from './InfoTip'
 
 export default function NodeFilter({
   allNodes = [],
@@ -42,17 +43,18 @@ export default function NodeFilter({
     }
   }
 
-  const availableNodeIds = allNodes.length > 0 ? allNodes.map((n) => n.id) : ['node_01', 'node_02', 'node_03', 'node_04']
+  // Only nodes that exist in the current view; keep a node selected from the URL visible even if it is unknown
+  const availableNodeIds = Array.from(new Set([...allNodes.map((n) => n.id), ...selectedNodes]))
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-5 shadow-lg space-y-4">
+    <div className="card space-y-4">
       {/* Top Header & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
         <div className="flex items-center gap-2">
           <SlidersHorizontal className="w-4 h-4 text-cyan-400" />
-          <h3 className="text-sm font-semibold text-slate-200">Alert Filters & Controls</h3>
-          <span className="text-xs text-slate-400 font-mono">
-            (Showing {filteredCount} of {totalCount} events)
+          <h3 className="card-title">Filters</h3>
+          <span className="text-xs text-slate-400">
+            showing {filteredCount} of {totalCount}
           </span>
         </div>
 
@@ -83,8 +85,8 @@ export default function NodeFilter({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Nodes multi-select buttons */}
         <div>
-          <label className="block text-xs font-medium text-slate-400 mb-1.5 uppercase tracking-wider">
-            Nodes Filter ({selectedNodes.length === 0 ? 'All Nodes' : `${selectedNodes.length} selected`})
+          <label className="block text-xs font-medium text-slate-400 mb-1.5">
+            Node ({selectedNodes.length === 0 ? 'all' : `${selectedNodes.length} selected`})
           </label>
           <div className="flex flex-wrap gap-1.5">
             <button
@@ -121,8 +123,8 @@ export default function NodeFilter({
 
         {/* Classes multi-select */}
         <div>
-          <label className="block text-xs font-medium text-slate-400 mb-1.5 uppercase tracking-wider">
-            Classification ({selectedClasses.length === 0 ? 'All Classes' : `${selectedClasses.length} selected`})
+          <label className="block text-xs font-medium text-slate-400 mb-1.5">
+            Predicted type ({selectedClasses.length === 0 ? 'all' : `${selectedClasses.length} selected`})
           </label>
           <div className="flex flex-wrap gap-1.5">
             <button
@@ -163,14 +165,14 @@ export default function NodeFilter({
 
         {/* Source: sensor nodes vs CV camera */}
         <div>
-          <label className="block text-xs font-medium text-slate-400 mb-1.5 uppercase tracking-wider">
+          <label className="block text-xs font-medium text-slate-400 mb-1.5">
             Source
           </label>
           <div className="flex bg-slate-950/80 rounded-lg p-0.5 border border-slate-800 text-xs" data-testid="source-filter">
             {[
               ['all', 'All'],
               ['iot', 'Sensors'],
-              ['cv', 'CV'],
+              ['cv', 'Camera'],
             ].map(([mode, label]) => (
               <button
                 key={mode}
@@ -190,22 +192,22 @@ export default function NodeFilter({
 
         {/* Verification Status */}
         <div>
-          <label className="block text-xs font-medium text-slate-400 mb-1.5 uppercase tracking-wider">
-            Visual verification
+          <label className="block text-xs font-medium text-slate-400 mb-1.5">
+            <span className="inline-flex items-center gap-1.5">Visual verification <InfoTip text={TIPS.visuallyVerified} /></span>
           </label>
           <div className="flex bg-slate-950/80 rounded-lg p-0.5 border border-slate-800 text-xs">
-            {['all', 'verified', 'unverified'].map((mode) => (
+            {[['all', 'All'], ['verified', 'Verified'], ['unverified', 'Not verified']].map(([mode, label]) => (
               <button
                 key={mode}
                 type="button"
                 onClick={() => onChangeVerified(mode)}
-                className={`flex-1 py-1 px-2 rounded-md capitalize transition-colors text-xs ${
+                className={`flex-1 py-1 px-2 rounded-md transition-colors text-xs whitespace-nowrap ${
                   verifiedFilter === mode
                     ? 'bg-slate-800 text-cyan-300 font-semibold shadow-sm'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {mode}
+                {label}
               </button>
             ))}
           </div>
@@ -214,8 +216,9 @@ export default function NodeFilter({
         {/* Min Confidence Slider */}
         <div>
           <div className="flex justify-between items-center mb-1.5">
-            <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">
-              Min Confidence
+            <label className="text-xs font-medium text-slate-400 inline-flex items-center gap-1.5">
+              Min model confidence
+              <InfoTip text={TIPS.minConfidence} />
             </label>
             <span className="font-mono text-xs text-cyan-400 font-semibold">
               {minConfidence}%
@@ -234,8 +237,8 @@ export default function NodeFilter({
 
         {/* Sort selector */}
         <div>
-          <label className="block text-xs font-medium text-slate-400 mb-1.5 uppercase tracking-wider">
-            Sort Order
+          <label className="block text-xs font-medium text-slate-400 mb-1.5">
+            Sort
           </label>
           <select
             value={`${sortField}_${sortDirection}`}
@@ -245,10 +248,10 @@ export default function NodeFilter({
             }}
             className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
           >
-            <option value="time_desc">Newest First</option>
-            <option value="time_asc">Oldest First</option>
-            <option value="confidence_desc">Highest Confidence</option>
-            <option value="confidence_asc">Lowest Confidence</option>
+            <option value="time_desc">Newest first</option>
+            <option value="time_asc">Oldest first</option>
+            <option value="confidence_desc">Highest confidence</option>
+            <option value="confidence_asc">Lowest confidence</option>
           </select>
         </div>
 
@@ -262,7 +265,7 @@ export default function NodeFilter({
               className="w-4 h-4 rounded bg-slate-900 border-slate-700 text-cyan-600 focus:ring-cyan-500"
             />
             <span className="text-xs text-slate-300 font-medium">
-              Hide Normal/Noise non-alerts
+              Hide background noise
             </span>
           </label>
         </div>

@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react'
 import { X, ShieldCheck, ShieldAlert, Video, Clock, Layers, ArrowUpRight, Camera, ImageOff, Info } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { ClassBadge, VerificationBadge, SourceBadge } from './StatusBadge'
+import { ClassBadge, SourceBadge } from './StatusBadge'
 import ConfidenceBar from './ConfidenceBar'
 import ThreatSummary from './ThreatSummary'
 import { formatDateTime, calculateLatency, formatRelativeTime } from '../utils/time'
-import { formatNodeName } from '../utils/labels'
+import { TIPS } from '../utils/labels'
+import InfoTip from './InfoTip'
 
 function CvSnapshot({ url }) {
   const [failed, setFailed] = useState(false)
@@ -13,7 +14,7 @@ function CvSnapshot({ url }) {
     return (
       <div className="flex flex-col items-center justify-center gap-1.5 py-8 rounded-lg border border-dashed border-slate-700 text-slate-500 text-xs">
         <ImageOff className="w-5 h-5" />
-        <span>{url ? 'Snapshot could not be loaded' : 'No snapshot was attached to this alert'}</span>
+        <span>{url ? 'The snapshot could not be loaded (backend unreachable?)' : 'No snapshot for this alert: the camera did not attach a picture.'}</span>
       </div>
     )
   }
@@ -33,7 +34,7 @@ function CvSnapshot({ url }) {
 function CvField({ label, children }) {
   return (
     <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 space-y-1">
-      <span className="text-slate-400 uppercase tracking-wider text-[10px]">{label}</span>
+      <span className="text-slate-400 text-xs">{label}</span>
       <div className="font-mono font-semibold text-slate-200 text-sm break-words">{children ?? '—'}</div>
     </div>
   )
@@ -68,11 +69,10 @@ function CvDetails({ event }) {
 
       <div className="p-4 bg-slate-900/90 rounded-xl border border-slate-800 space-y-3.5" data-testid="cv-details">
         <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+          <h4 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
             <Video className="w-4 h-4 text-cyan-400" />
             Detection Details
           </h4>
-          <span className="text-[10px] text-slate-500 font-mono">Edge CV</span>
         </div>
 
         <div className="grid grid-cols-2 gap-3 text-xs">
@@ -97,15 +97,15 @@ function CvDetails({ event }) {
             <span className="text-slate-300 font-medium">Rule confidence</span>
             <span className="font-mono font-bold text-cyan-400">{event.confidencePercent}%</span>
           </div>
-          <ConfidenceBar value={event.confidence} colorOverride="bg-cyan-500" showValue={false} size="lg" />
-          <p className="text-[10px] text-slate-500">
+          <ConfidenceBar value={event.confidence} showValue={false} size="md" />
+          <p className="text-[11px] text-slate-500">
             A fixed score per rule, not a probability. The detector's own confidence in the person is shown above.
           </p>
         </div>
       </div>
 
       <div className="p-4 bg-slate-900/90 rounded-xl border border-slate-800 space-y-3">
-        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+        <h4 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
           <Camera className="w-4 h-4 text-cyan-400" />
           Snapshot
         </h4>
@@ -130,6 +130,7 @@ function VerificationBox({ event }) {
         <div className="flex items-center gap-2 font-semibold text-sm mb-1.5">
           <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
           <span>Visually verified</span>
+          <InfoTip text={TIPS.visuallyVerified} />
         </div>
         <p className="text-xs text-slate-300 leading-relaxed mb-2">
           Linked to a CV Camera event: the camera covers this node, both arrived within ±10 s, and the camera
@@ -151,9 +152,9 @@ function VerificationBox({ event }) {
   }
   if (event.simulatedVerified) {
     return (
-      <div className="p-4 rounded-xl border bg-indigo-950/20 border-indigo-500/30 text-indigo-200">
+      <div className="p-4 rounded-xl border border-dashed bg-emerald-950/20 border-emerald-500/40 text-emerald-200">
         <div className="flex items-center gap-2 font-semibold text-sm mb-1.5">
-          <ShieldCheck className="w-5 h-5 text-indigo-400 shrink-0" />
+          <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
           <span>Verified (simulated camera)</span>
         </div>
         <p className="text-xs text-slate-300 leading-relaxed">
@@ -163,10 +164,11 @@ function VerificationBox({ event }) {
     )
   }
   return (
-    <div className="p-4 rounded-xl border bg-slate-900/80 border-slate-700 text-slate-200">
+    <div className="p-4 rounded-xl border bg-amber-950/20 border-amber-500/30 text-amber-100">
       <div className="flex items-center gap-2 font-semibold text-sm mb-1.5">
-        <ShieldAlert className="w-5 h-5 text-slate-400 shrink-0" />
+        <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0" />
         <span>Not visually verified</span>
+        <InfoTip text={TIPS.visuallyVerified} />
       </div>
       <p className="text-xs text-slate-300 leading-relaxed">
         Reason: {event.notVerifiedReason}. The alert is based on the node's acoustic + seismic sensors only.
@@ -175,14 +177,17 @@ function VerificationBox({ event }) {
   )
 }
 
-function BreakdownRow({ label, hint, children }) {
+function BreakdownRow({ label, hint, tip, children }) {
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between text-xs">
-        <span className="text-slate-300 font-medium">{label}</span>
+        <span className="text-slate-300 font-medium inline-flex items-center gap-1.5">
+          {label}
+          {tip && <InfoTip text={tip} align="left" />}
+        </span>
         {children}
       </div>
-      {hint && <p className="text-[10px] text-slate-500">{hint}</p>}
+      {hint && <p className="text-xs text-slate-500">{hint}</p>}
     </div>
   )
 }
@@ -192,43 +197,43 @@ function ConfidenceBreakdown({ event }) {
   return (
     <div className="p-4 bg-slate-900/90 rounded-xl border border-slate-800 space-y-3.5" data-testid="confidence-breakdown">
       <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+        <h4 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
           <Layers className="w-4 h-4 text-cyan-400" />
           Confidence breakdown
         </h4>
-        <span className="text-[10px] text-slate-500 font-mono">Sensor model + CV Camera</span>
       </div>
 
-      <BreakdownRow label="Model probability" hint="The ML model's probability for the predicted class (mic model or footstep rule strength).">
-        <span className="font-mono font-bold text-cyan-400">{event.confidencePercent}%</span>
+      <BreakdownRow label="Model probability" tip={TIPS.modelProb}>
+        <span className="font-mono font-bold text-slate-100">{event.confidencePercent}%</span>
       </BreakdownRow>
-      <ConfidenceBar value={event.modelProb} colorOverride="bg-cyan-500" showValue={false} size="md" />
+      <ConfidenceBar value={event.modelProb} showValue={false} size="md" />
 
-      <BreakdownRow label="Consistency" hint="Share of the last 5 sensor windows (2.5 s) whose top class was the same class.">
-        <span className="font-mono font-bold text-sky-400">
+      <BreakdownRow label="Consistency" tip={TIPS.consistency}>
+        <span className="font-mono font-bold text-slate-100">
           {event.consistencyPercent !== null ? `${event.consistencyPercent}%` : 'not reported'}
         </span>
       </BreakdownRow>
       {event.consistency !== null && (
-        <ConfidenceBar value={event.consistency} colorOverride="bg-sky-500" showValue={false} size="md" />
+        <ConfidenceBar value={event.consistency} showValue={false} size="md" />
       )}
 
       <BreakdownRow
-        label="CV Camera agreement"
+        label="Camera agreement"
+        tip={TIPS.cvAgreement}
         hint={event.visuallyVerified ? 'Linked to a CV Camera event (evidence above).' : event.notVerifiedReason}
       >
         <span
           className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
-            event.cvAgreement === 'agreed'
+            event.cvAgreement === 'agreed' || (event.cvAgreement === 'simulated' && event.verified)
               ? 'text-emerald-300 bg-emerald-950/60 border-emerald-500/30'
-              : 'text-slate-300 bg-slate-950/60 border-slate-700'
+              : 'text-amber-300 bg-amber-950/40 border-amber-500/30'
           }`}
         >
           {AGREEMENT_LABEL[event.cvAgreement] || 'Not checked'}
         </span>
       </BreakdownRow>
 
-      <div className="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400 leading-relaxed space-y-1" data-testid="score-explainer">
+      <div className="pt-2 border-t border-slate-800/80 text-xs text-slate-400 leading-relaxed space-y-1" data-testid="score-explainer">
         <div className="flex items-center gap-1.5 text-slate-300 font-semibold">
           <Info className="w-3.5 h-3.5 text-slate-400" />
           How this score is made
@@ -257,7 +262,13 @@ export function AlertDetailsContent({ event, showFullPageLink = true }) {
       {/* Threat first: "Threat detected", class as "likely <class> (conf)" */}
       <div
         className={`p-4 rounded-xl border ${
-          event.isThreat ? 'bg-rose-950/30 border-rose-500/40' : 'bg-emerald-950/20 border-emerald-500/30'
+          event.isCv
+            ? 'bg-cyan-950/20 border-cyan-500/30'
+            : !event.isThreat || !event.detected
+              ? 'bg-slate-900/80 border-slate-700'
+              : event.verified
+                ? 'bg-rose-950/30 border-rose-500/40'
+                : 'bg-amber-950/20 border-amber-500/30'
         }`}
       >
         <ThreatSummary event={event} />
@@ -266,38 +277,13 @@ export function AlertDetailsContent({ event, showFullPageLink = true }) {
       {/* Visual verification (sensor alerts only; camera alerts use <CvDetails /> below) */}
       {!event.isCv && <VerificationBox event={event} />}
 
-      {/* Primary Details Grid */}
-      <div className="grid grid-cols-2 gap-3 text-xs">
-        <div className="p-3 bg-slate-900/90 rounded-lg border border-slate-800 space-y-1">
-          <span className="text-slate-400 uppercase tracking-wider text-[10px]">Alert ID</span>
-          <p className="font-mono font-semibold text-slate-200 text-sm">#{event.id}</p>
-        </div>
-
-        <div className="p-3 bg-slate-900/90 rounded-lg border border-slate-800 space-y-1">
-          <span className="text-slate-400 uppercase tracking-wider text-[10px]">
-            {event.isCv ? 'Source Camera' : 'Source Node'}
-          </span>
-          <p className="font-mono font-semibold text-cyan-400 text-sm">{event.nodeLabel}</p>
-          <span className="text-[10px] text-slate-500">ID: {event.nodeId}</span>
-        </div>
-
-        <div className="p-3 bg-slate-900/90 rounded-lg border border-slate-800 space-y-1">
-          <span className="text-slate-400 uppercase tracking-wider text-[10px]">
-            {event.isCv ? 'Classification' : 'Predicted'}
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5 text-slate-300">
-            <ClassBadge cls={event.class} size="sm" />
-            {!event.isCv && <span>{event.predictedText}</span>}
-          </div>
-        </div>
-
-        <div className="p-3 bg-slate-900/90 rounded-lg border border-slate-800 space-y-1">
-          <span className="text-slate-400 uppercase tracking-wider text-[10px]">
-            {event.isCv ? 'Source' : 'Score (model probability)'}
-          </span>
-          <div className="pt-1">
-            {event.isCv ? <SourceBadge source="cv" size="sm" /> : <ConfidenceBar value={event.confidence} size="md" />}
-          </div>
+      {/* Identity (the status, prediction and score are shown above and in the breakdown) */}
+      <div className="grid grid-cols-3 gap-3 text-xs">
+        <CvField label="Alert">#{event.id}</CvField>
+        <CvField label={event.isCv ? 'Camera' : 'Node'}>{event.nodeLabel}</CvField>
+        <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 space-y-1">
+          <span className="text-slate-400 text-xs">{event.isCv ? 'Source' : 'Class'}</span>
+          <div>{event.isCv ? <SourceBadge source="cv" size="sm" /> : <ClassBadge cls={event.class} size="sm" />}</div>
         </div>
       </div>
 
@@ -309,31 +295,29 @@ export function AlertDetailsContent({ event, showFullPageLink = true }) {
 
       {/* Timestamps & Telemetry Latency */}
       <div className="p-4 bg-slate-900/90 rounded-xl border border-slate-800 space-y-3">
-        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+        <h4 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
           <Clock className="w-4 h-4 text-slate-400" />
-          Event Telemetry & Latency
+          Timing
         </h4>
 
         <div className="space-y-2 text-xs">
           <div className="flex justify-between items-center py-1 border-b border-slate-800/60">
-            <span className="text-slate-400">Node Timestamp (UTC):</span>
+            <span className="text-slate-400">{event.isCv ? 'Camera time' : 'Node time'}</span>
             <span className="font-mono text-slate-200">{formatDateTime(event.timestamp)}</span>
           </div>
 
           <div className="flex justify-between items-center py-1 border-b border-slate-800/60">
-            <span className="text-slate-400">Received at Backend:</span>
+            <span className="text-slate-400">Received by backend</span>
             <span className="font-mono text-slate-200">{formatDateTime(event.receivedAt)}</span>
           </div>
 
           <div className="flex justify-between items-center py-1 border-b border-slate-800/60">
-            <span className="text-slate-400">Transmission Latency:</span>
-            <span className="font-mono font-semibold text-emerald-400">
-              {latency || 'Sub-second (<100ms)'}
-            </span>
+            <span className="text-slate-400">Delivery delay</span>
+            <span className="font-mono text-slate-200">{latency || '—'}</span>
           </div>
 
           <div className="flex justify-between items-center py-1">
-            <span className="text-slate-400">Age:</span>
+            <span className="text-slate-400">Age</span>
             <span className="text-slate-300">{formatRelativeTime(event.timestamp)}</span>
           </div>
         </div>
@@ -388,11 +372,10 @@ export default function AlertDetailsDrawer({
           <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#0b1120]">
             <div>
               <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-                Alert Details
-                <span className="text-xs font-mono text-cyan-400">#{event.id}</span>
+                Alert #{event.id}
               </h2>
               <p className="text-xs text-slate-400">
-                {event.isCv ? 'Camera event telemetry & snapshot' : 'Node event telemetry & acoustic + seismic analysis'}
+                {event.isCv ? `CV Camera detection · ${event.nodeLabel}` : `Sensor alert · ${event.nodeLabel}`}
               </p>
             </div>
             <button
